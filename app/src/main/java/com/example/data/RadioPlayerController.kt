@@ -23,20 +23,38 @@ import com.example.model.ActiveRadioStation
 import com.example.model.RadioStation
 import com.example.model.RadioUiState
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
- * Streams Czech online radio stations via Media3 ExoPlayer with standard USAGE_MEDIA audio routing
- * (automatically plays over connected Bluetooth audio devices or falls back to the built-in
- * speaker) and controls system STREAM_MUSIC volume.
+ * Streams Czech & favorite online radio stations via Media3 ExoPlayer with standard USAGE_MEDIA
+ * audio routing (automatically plays over connected Bluetooth audio devices or falls back to the
+ * built-in speaker) and controls system STREAM_MUSIC volume.
+ *
+ * Shared process-wide singleton so DashboardScreen, RadioPlaybackService, and Home Screen Widget
+ * stay synchronized.
  */
 @OptIn(UnstableApi::class)
 class RadioPlayerController(context: Context) {
 
+  companion object {
+    @Volatile private var instance: RadioPlayerController? = null
+
+    fun getInstance(context: Context): RadioPlayerController {
+      return instance ?: synchronized(this) {
+        instance ?: RadioPlayerController(context.applicationContext).also { instance = it }
+      }
+    }
+  }
+
   private val appContext = context.applicationContext
+  private val widgetSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val audioManager =
     appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -97,6 +115,7 @@ class RadioPlayerController(context: Context) {
         errorMessage = null,
       )
     }
+    notifyWidgetAsync()
     if (wasPlaying && changed) {
       startPlayback(station)
     }
@@ -106,6 +125,12 @@ class RadioPlayerController(context: Context) {
     if (_state.value.isPlaying || _state.value.isBuffering) {
       stopPlayback()
     } else {
+      startPlayback(_state.value.activeStation)
+    }
+  }
+
+  fun startPlaybackIfNotPlaying() {
+    if (!_state.value.isPlaying && !_state.value.isBuffering) {
       startPlayback(_state.value.activeStation)
     }
   }
@@ -132,6 +157,7 @@ class RadioPlayerController(context: Context) {
     triedFallback = false
     val player = ensurePlayer()
     _state.update { it.copy(isPlaying = true, isBuffering = true, errorMessage = null) }
+    notifyWidgetAsync()
     player.setMediaItem(MediaItem.fromUri(station.primaryStreamUrl))
     player.prepare()
     player.playWhenReady = true
@@ -143,6 +169,7 @@ class RadioPlayerController(context: Context) {
       it.clearMediaItems()
     }
     _state.update { it.copy(isPlaying = false, isBuffering = false, errorMessage = null) }
+    notifyWidgetAsync()
   }
 
   private fun ensurePlayer(): ExoPlayer {
@@ -172,16 +199,21 @@ class RadioPlayerController(context: Context) {
       object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
           when (playbackState) {
-            Player.STATE_BUFFERING ->
+            Player.STATE_BUFFERING -> {
               _state.update { it.copy(isBuffering = true, errorMessage = null) }
-            Player.STATE_READY ->
+              notifyWidgetAsync()
+            }
+            Player.STATE_READY -> {
               _state.update {
                 it.copy(isPlaying = true, isBuffering = false, errorMessage = null)
               }
+              notifyWidgetAsync()
+            }
             Player.STATE_IDLE,
             Player.STATE_ENDED ->
               if (!_state.value.isBuffering) {
                 _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                notifyWidgetAsync()
               }
           }
         }
@@ -201,6 +233,7 @@ class RadioPlayerController(context: Context) {
                 errorMessage = "Stream nedostupný",
               )
             }
+            notifyWidgetAsync()
           }
         }
       }
@@ -215,6 +248,7 @@ class RadioPlayerController(context: Context) {
     val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
     val percent = ((currentVol.toFloat() / maxVol.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
     _state.update { it.copy(volumePercent = percent) }
+    notifyWidgetAsync()
   }
 
   private fun refreshAudioOutputInfo() {
@@ -233,6 +267,16 @@ class RadioPlayerController(context: Context) {
       _state.update { it.copy(isBluetoothConnected = true, outputDeviceName = name) }
     } else {
       _state.update { it.copy(isBluetoothConnected = false, outputDeviceName = "Reproduktor") }
+    }
+    notifyWidgetAsync()
+  }
+
+  private fun notifyWidgetAsync() {
+    val snapshot = _state.value
+    widgetSyncScope.launch {
+      runCatching {
+        com.example.widget.RadioWidgetProvider.pushStateSnapshot(appContext, snapshot)
+      }
     }
   }
 

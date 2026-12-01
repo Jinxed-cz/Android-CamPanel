@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_radio_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_card_bg"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <!-- TOP HALF: Station Icon & Info (clickable to open Station Picker) -->
+    <RelativeLayout
+        android:id="@+id/widget_radio_station_box"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_inner_card_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:padding="6dp">
+
+        <!-- Optional subtle accent top-tint backdrop image -->
+        <ImageView
+            android:id="@+id/widget_radio_card_tint"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY" />
+
+        <!-- Top-right Output indicator (BT or Speaker %) -->
+        <LinearLayout
+            android:id="@+id/widget_radio_output_row"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_alignParentTop="true"
+            android:layout_alignParentEnd="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_radio_output_icon"
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_widget_volume" />
+
+            <TextView
+                android:id="@+id/widget_radio_output_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="50%"
+                android:textColor="#FF94A3B8"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Centered Station Icon Badge, Name, Status -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_centerInParent="true"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="4dp">
+
+            <ImageView
+                android:id="@+id/widget_radio_badge"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_widget_radio" />
+
+            <TextView
+                android:id="@+id/widget_radio_station_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="Radio Kiss"
+                android:textColor="#FFF8FAFC"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_radio_status_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="Klikni pro stanici"
+                android:textColor="#FF64748B"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </RelativeLayout>
+
+    <!-- Thin Volume Progress Bar -->
+    <ProgressBar
+        android:id="@+id/widget_radio_volume_bar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginTop="5dp"
+        android:layout_marginBottom="5dp"
+        android:max="100"
+        android:progress="50"
+        android:progressDrawable="@drawable/widget_progress_bar" />
+
+    <!-- BOTTOM HALF: Volume -, Play/Stop, Volume + -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:id="@+id/widget_radio_vol_down"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="0.85"
+            android:background="@drawable/widget_btn_elevated"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:contentDescription="Snížit hlasitost"
+                android:src="@drawable/ic_widget_minus" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/widget_radio_play_stop"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="5dp"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1.3"
+            android:background="@drawable/widget_btn_accent"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:id="@+id/widget_radio_play_stop_icon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:contentDescription="Play nebo Stop"
+                android:src="@drawable/ic_widget_play" />
+
+            <ProgressBar
+                android:id="@+id/widget_radio_buffering_spinner"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:indeterminate="true"
+                android:indeterminateTint="#FFFFFFFF"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/widget_radio_vol_up"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="0.85"
+            android:background="@drawable/widget_btn_elevated"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:contentDescription="Zvýšit hlasitost"
+                android:src="@drawable/ic_widget_plus" />
+        </FrameLayout>
+    </LinearLayout>
+</LinearLayout>

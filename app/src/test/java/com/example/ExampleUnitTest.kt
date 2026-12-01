@@ -68,7 +68,7 @@ class ExampleUnitTest {
     assertTrue(com.example.model.RtspPathPreset.CommonPresets.any { it.path.contains("/cam/realmonitor") })
     assertTrue(com.example.model.RtspPathPreset.CommonPresets.any { it.path == "/ch0_0.264" })
     assertTrue(com.example.model.RtspPathPreset.CommonPresets.any { it.path == "/live/ch00_0" })
-    assertTrue(com.example.model.RtspPathPreset.CommonPresets.any { it.path.contains("/cgi-bin/snapshot.cgi?chn=0") && it.isHttp })
+    assertTrue(com.example.model.RtspPathPreset.IpCameraPresets.any { it.path.contains("/cgi-bin/snapshot.cgi?chn=0") && it.isHttp })
   }
 
   @Test
@@ -438,6 +438,7 @@ class ExampleUnitTest {
 
   @Test
   fun cameraDisplayCount_andPrecipGrid_resolveCorrectly() {
+    assertEquals(0, com.example.data.SettingsRepository.normalizeCameraDisplayCount(0))
     assertEquals(1, com.example.data.SettingsRepository.normalizeCameraDisplayCount(1))
     assertEquals(2, com.example.data.SettingsRepository.normalizeCameraDisplayCount(2))
     assertEquals(4, com.example.data.SettingsRepository.normalizeCameraDisplayCount(4))
@@ -462,6 +463,56 @@ class ExampleUnitTest {
     val snowOnlyGrid = com.example.ui.components.computePrecipGrid(heavySnowPoints, showRain = false, showSnow = true)
     assertEquals(10.0, snowOnlyGrid.maxValue, 0.01)
     assertEquals("cm", snowOnlyGrid.unitLabel)
+  }
+
+  @Test
+  fun currentTimeSample_andShowersAggregation_andHomeFeatureDefaults_workProperly() {
+    val defaults = com.example.model.AppearanceSettings()
+    assertTrue(defaults.showWeatherForecast)
+    assertTrue(defaults.showOnlineRadio)
+    assertFalse(defaults.showWeatherRadar)
+    assertTrue(defaults.showBatteryStatus)
+    assertTrue(defaults.showClockSeconds)
+
+    val points =
+      listOf(
+        com.example.model.AladinHourPoint("2026-11-27T09:00", 9, "09:00", 0, 10.0, 0.0, 0.0, 1015.0, 2),
+        com.example.model.AladinHourPoint("2026-11-27T10:00", 10, "10:00", 0, 14.0, 2.5, 0.0, 1014.0, 61),
+        com.example.model.AladinHourPoint("2026-11-27T11:00", 11, "11:00", 0, 16.0, 5.2, 0.0, 1013.0, 80),
+      )
+    val sample =
+      com.example.ui.components.computeCurrentTimeSample(
+        points = points,
+        now = java.time.LocalDateTime.of(2026, 11, 27, 9, 45),
+      )
+    assertTrue(sample != null)
+    assertEquals(0.75f, sample!!.exactIndex, 0.001f)
+    assertEquals(13.0, sample.temperatureC, 0.01)
+    assertEquals("09:45", sample.timeLabel)
+
+    val openMeteoWithShowers =
+      com.example.data.OpenMeteoForecastResponse(
+        hourly =
+          com.example.data.OpenMeteoHourly(
+            time = listOf("2026-11-27T12:00"),
+            temperature2m = listOf(18.0),
+            precipitation = listOf(6.8),
+            rain = listOf(1.2),
+            showers = listOf(5.6),
+            snowfall = listOf(0.0),
+            surfacePressure = listOf(1010.0),
+            weatherCode = listOf(81),
+          )
+      )
+    val parsedForecast =
+      com.example.data.WeatherRepository.buildOpenMeteoForecast(
+        response = openMeteoWithShowers,
+        location = WeatherLocation("Praha", "CZ", 50.0755, 14.4378),
+        provider = com.example.model.WeatherProvider.ALADIN,
+        language = com.example.model.AppLanguage.CS,
+        today = java.time.LocalDate.of(2026, 11, 27),
+      )
+    assertEquals(6.8, parsedForecast.hourlyPoints.first().rainMm, 0.01)
   }
 
   @Test
@@ -661,6 +712,457 @@ class ExampleUnitTest {
         clientSecret = "s1",
       )
     assertTrue(yaml.contains("vchod_smartlife: tuya://openapi.tuyaeu.com?device_id=bf123"))
+  }
+
+  @Test
+  fun extendedProtocols_tapoHikvisionUniviewLsc_andAllNvrsResolveCorrectly() {
+    // 1. All 14 NVR protocol presets present (Hikvision, Dahua, Uniview, VIGI, LSC, etc.)
+    val ids = com.example.model.NvrProtocolPreset.entries.map { it.id }.toSet()
+    assertTrue("Hikvision" in ids)
+    assertTrue("Tapo" in ids)
+    assertTrue("VIGI" in ids)
+    assertTrue("Uniview" in ids)
+    assertTrue("Swann" in ids)
+    assertTrue("Foscam" in ids)
+    assertTrue("Synology" in ids)
+    assertTrue("UniFi" in ids)
+    assertTrue("LSC" in ids)
+    assertEquals(7441, com.example.model.NvrProtocolPreset.UNIFI_PROTECT.defaultRtspPort)
+    assertEquals(8554, com.example.model.NvrProtocolPreset.LSC_TUYA.defaultRtspPort)
+
+    // 2. TP-Link Tapo stream presets & SD/HD quality resolution
+    assertTrue(com.example.model.RtspPathPreset.TapoPresets.any { it.path == "/stream1" })
+    assertTrue(com.example.model.RtspPathPreset.TapoPresets.any { it.path == "/stream2" })
+    val tapoSlot =
+      CameraSlot(
+        slotIndex = 0,
+        streamUrl = "rtsp://192.168.1.61:554/stream1",
+        username = "tapouser",
+        password = "tapopass",
+      )
+    assertEquals(
+      "rtsp://tapouser:tapopass@192.168.1.61:554/stream2",
+      com.example.model.RecordingRetentionPolicy.resolveStreamUrlForQuality(
+        tapoSlot,
+        com.example.model.RecordingQuality.SD,
+      ),
+    )
+
+    // 3. Hikvision channel & sub-stream switching
+    val hikMain = "rtsp://192.168.1.70:554/Streaming/Channels/101"
+    val hikCh3Sub =
+      CameraSlot.applyChannelAndQuality(
+        streamUrl = hikMain,
+        fallbackIp = "192.168.1.70",
+        fallbackPort = "554",
+        channelZeroBased = 2,
+        qualityIndex = 1,
+      )
+    assertEquals("rtsp://192.168.1.70:554/Streaming/Channels/302", hikCh3Sub)
+    assertEquals(2, CameraSlot.extractChannelZeroBased(hikCh3Sub))
+    assertEquals(1, CameraSlot.extractStreamQualityIndex(hikCh3Sub))
+
+    // 4. Extended schemes (rtsps, rtmp, rtmps, udp, rtp, mms)
+    val rtmpUrl =
+      CameraSlot.buildManualStreamUrl(
+        ipAddress = "192.168.1.88",
+        portText = "1935",
+        path = "/bcs/channel0_main.bcs",
+        explicitScheme = "rtmp",
+      )
+    assertEquals("rtmp://192.168.1.88:1935/bcs/channel0_main.bcs", rtmpUrl)
+    assertEquals("rtmp", CameraSlot.extractScheme(rtmpUrl))
+    assertEquals("192.168.1.88", CameraSlot.extractHost(rtmpUrl))
+    assertEquals("1935", CameraSlot.extractPort(rtmpUrl))
+
+    val udpUrl =
+      CameraSlot.buildManualStreamUrl(
+        ipAddress = "239.0.0.1",
+        portText = "5004",
+        path = "",
+        explicitScheme = "udp",
+      )
+    assertEquals("udp://239.0.0.1:5004", udpUrl)
+    assertEquals("udp", CameraSlot.extractScheme(udpUrl))
+  }
+
+  @Test
+  fun orientationAndMediaSlot_andWeatherRadarMath_workProperly() {
+    assertEquals(
+      com.example.model.AppOrientationMode.PORTRAIT,
+      com.example.model.AppOrientationMode.fromId("portrait"),
+    )
+    assertEquals(
+      com.example.model.AppOrientationMode.LANDSCAPE,
+      com.example.model.AppOrientationMode.fromId("unknown"),
+    )
+    assertEquals(
+      com.example.model.DashboardMediaSlotMode.WEATHER_RADAR,
+      com.example.model.DashboardMediaSlotMode.fromId("radar"),
+    )
+    assertEquals(
+      com.example.model.DashboardMediaSlotMode.RADIO,
+      com.example.model.DashboardMediaSlotMode.fromId(null),
+    )
+
+    val grid = com.example.data.WebMercatorTileMath.computeGridSpec(50.0755, 14.4378, zoom = 6)
+    assertEquals(6, grid.zoom)
+    assertEquals(34, grid.centerTileX)
+    assertEquals(21, grid.centerTileY)
+    assertTrue(grid.fracXInCenterTile in 0f..1f)
+    assertTrue(grid.fracYInCenterTile in 0f..1f)
+
+    val sampleRadarJson =
+      """
+      {
+        "host": "https://tilecache.rainviewer.com",
+        "radar": {
+          "past": [
+            { "time": 1700000000, "path": "/v2/radar/1700000000" },
+            { "time": 1700000600, "path": "/v2/radar/1700000600" }
+          ]
+        }
+      }
+      """.trimIndent()
+    val radar = com.example.data.WeatherRadarClient.parseRainViewerResponse(sampleRadarJson)
+    assertEquals(1700000600L, radar.frameTimestampSec)
+    assertEquals(
+      "https://tilecache.rainviewer.com/v2/radar/1700000600/256/6/34/21/2/1_1.png",
+      com.example.data.WeatherRadarClient.buildRadarOverlayTileUrl(radar, 6, 34, 21),
+    )
+    assertEquals(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/6/21/34",
+      com.example.data.WeatherRadarClient.buildBaseMapTileUrl(6, 34, 21),
+    )
+    assertEquals(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/6/21/34",
+      com.example.data.WeatherRadarClient.buildBaseReferenceTileUrl(6, 34, 21),
+    )
+    assertEquals(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/6/21/34",
+      com.example.data.WeatherRadarClient.buildBaseMapTileUrl(
+        6,
+        34,
+        21,
+        com.example.model.RadarMapThemeMode.LIGHT,
+      ),
+    )
+    assertEquals(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/6/21/34",
+      com.example.data.WeatherRadarClient.buildBaseReferenceTileUrl(
+        6,
+        34,
+        21,
+        com.example.model.RadarMapThemeMode.LIGHT,
+      ),
+    )
+    assertEquals(
+      com.example.model.RadarMapThemeMode.LIGHT,
+      com.example.model.RadarMapThemeMode.fromId("light"),
+    )
+    assertEquals(
+      com.example.model.RadarMapThemeMode.DARK,
+      com.example.model.AppearanceSettings().radarMapThemeMode,
+    )
+    assertFalse(com.example.model.AppearanceSettings().showIntercom)
+  }
+
+  @Test
+  fun intercomDndMath_supports10MinTo12HoursAndInfinity() {
+    val dnd = com.example.model.IntercomDndMath
+    assertEquals(10, dnd.durationForSliderIndex(0))
+    assertEquals(720, dnd.durationForSliderIndex(dnd.LAST_SLIDER_INDEX - 1))
+    assertEquals(com.example.model.DND_INFINITE_MINUTES, dnd.durationForSliderIndex(dnd.LAST_SLIDER_INDEX))
+    assertEquals("∞", dnd.formatDurationLabel(com.example.model.DND_INFINITE_MINUTES, com.example.model.AppLanguage.CS))
+    assertEquals("12 hod", dnd.formatDurationLabel(720, com.example.model.AppLanguage.CS))
+    assertEquals("10 min", dnd.formatDurationLabel(10, com.example.model.AppLanguage.CS))
+
+    val now = 1_000_000L
+    val infUntil = dnd.computeDndUntilMs(com.example.model.DND_INFINITE_MINUTES, now)
+    assertEquals(com.example.model.DND_INFINITE_UNTIL_MS, infUntil)
+    assertTrue(dnd.isDndActive(infUntil, now + 999_999_999L))
+    assertEquals("∞", dnd.formatRemainingCountdown(infUntil, now))
+
+    val tenMinUntil = dnd.computeDndUntilMs(10, now)
+    assertTrue(dnd.isDndActive(tenMinUntil, now + 5_000L))
+    assertFalse(dnd.isDndActive(tenMinUntil, tenMinUntil + 1L))
+    assertEquals("09:55", dnd.formatRemainingCountdown(tenMinUntil, now + 5_000L))
+  }
+
+  @Test
+  fun intercomPairingCrypto_andContactListMath_enforcePasswordAuthAndFourDevices() {
+    val crypto = com.example.model.IntercomPairingCrypto
+    assertEquals("", crypto.hashPassword("   "))
+    val hashA = crypto.hashPassword("tajneHeslo42")
+    val hashB = crypto.hashPassword("tajneHeslo42")
+    val wrongHash = crypto.hashPassword("spatneHeslo")
+    assertTrue(hashA.length >= 32)
+    assertEquals(hashA, hashB)
+
+    val nonce1 = "1122334455667788"
+    val nonce2 = "8877665544332211"
+    val proof = crypto.computeHmacHex(hashA, "PAIR:dev1:dev2:$nonce1:$nonce2")
+    assertTrue(crypto.verifyHmacHex(hashB, "PAIR:dev1:dev2:$nonce1:$nonce2", proof))
+    assertFalse(crypto.verifyHmacHex(wrongHash, "PAIR:dev1:dev2:$nonce1:$nonce2", proof))
+
+    val keyFromA = crypto.derivePairKeyHex(hashA, "dev1", "dev2")
+    val keyFromB = crypto.derivePairKeyHex(hashB, "dev2", "dev1")
+    assertEquals(keyFromA, keyFromB)
+
+    var contacts = emptyList<com.example.model.IntercomContact>()
+    for (i in 1..5) {
+      contacts =
+        com.example.model.IntercomContactListMath.upsertPairedContact(
+          contacts,
+          com.example.model.IntercomContact(
+            deviceId = "d$i",
+            name = "Panel $i",
+            ipAddress = "192.168.1.${10 + i}",
+            port = 45820,
+            pairKeyHex = keyFromA,
+          ),
+        )
+    }
+    assertEquals(4, contacts.size)
+    assertEquals(listOf("d1", "d2", "d3", "d4"), contacts.map { it.deviceId })
+
+    val reordered = com.example.model.IntercomContactListMath.reorderContact(contacts, "d3", -1)
+    assertEquals(listOf("d1", "d3", "d2", "d4"), reordered.map { it.deviceId })
+
+    val afterDelete = com.example.model.IntercomContactListMath.removeContact(reordered, "d3")
+    assertEquals(listOf("d1", "d2", "d4"), afterDelete.map { it.deviceId })
+    assertEquals(listOf(0, 1, 2), afterDelete.map { it.orderIndex })
+  }
+
+  @Test
+  fun radioStationRestore_andAutoPlayOnLaunch_workCorrectly() {
+    val fav =
+      com.example.model.FavoriteRadioStation(
+        id = "fav_beat_1",
+        name = "Radio Beat",
+        shortTag = "BEAT",
+        streamUrl = "https://icecast.play.cz/radiobeat128.mp3",
+      )
+    val resolvedFav = com.example.model.ActiveRadioStation.resolveSavedStation("fav_beat_1", listOf(fav))
+    assertTrue(resolvedFav.isFavorite)
+    assertEquals("Radio Beat", resolvedFav.displayName)
+    assertEquals("https://icecast.play.cz/radiobeat128.mp3", resolvedFav.primaryStreamUrl)
+
+    val resolvedPreset = com.example.model.ActiveRadioStation.resolveSavedStation("evropa2", listOf(fav))
+    assertFalse(resolvedPreset.isFavorite)
+    assertEquals(com.example.model.RadioStation.EVROPA_2.id, resolvedPreset.id)
+
+    val fallbackPreset = com.example.model.ActiveRadioStation.resolveSavedStation("missing_id", listOf(fav))
+    assertEquals(com.example.model.RadioStation.KISS.id, fallbackPreset.id)
+
+    assertFalse(com.example.model.ActiveRadioStation.shouldAutoPlayOnLaunch(autoPlayOnLaunch = false, showOnlineRadio = true))
+    assertFalse(com.example.model.ActiveRadioStation.shouldAutoPlayOnLaunch(autoPlayOnLaunch = true, showOnlineRadio = false))
+    assertTrue(com.example.model.ActiveRadioStation.shouldAutoPlayOnLaunch(autoPlayOnLaunch = true, showOnlineRadio = true))
+  }
+
+  @Test
+  fun intercomWidgetHelper_mapsContactsDndAndSilentState() {
+    val c1 =
+      com.example.model.IntercomContact(
+        deviceId = "panel-kitchen",
+        name = "Kuchyň",
+        ipAddress = "192.168.1.20",
+        pairKeyHex = "a".repeat(32),
+        orderIndex = 1,
+      )
+    val c0 =
+      com.example.model.IntercomContact(
+        deviceId = "panel-hall",
+        name = "Chodba",
+        ipAddress = "192.168.1.21",
+        pairKeyHex = "b".repeat(32),
+        orderIndex = 0,
+      )
+    val nowMs = 1_000_000L
+    val settings =
+      com.example.model.IntercomSettings(
+        dndDurationMinutes = 60,
+        dndUntilEpochMs = com.example.model.DND_INFINITE_UNTIL_MS,
+        silentMode = true,
+        autoAnswerEnabled = true,
+        contacts = listOf(c1, c0),
+      )
+    val statuses =
+      mapOf(
+        "panel-hall" to
+          com.example.model.IntercomPeerLiveStatus(
+            deviceId = "panel-hall",
+            name = "Chodba",
+            ipAddress = "192.168.1.21",
+            port = 45820,
+            isOnline = true,
+            isDnd = false,
+            lastSeenMs = nowMs,
+          ),
+        "panel-kitchen" to
+          com.example.model.IntercomPeerLiveStatus(
+            deviceId = "panel-kitchen",
+            name = "Kuchyň",
+            ipAddress = "192.168.1.20",
+            port = 45820,
+            isOnline = true,
+            isDnd = true,
+            lastSeenMs = nowMs,
+          ),
+      )
+
+    val snapshot =
+      com.example.widget.IntercomWidgetHelper.buildUiSnapshot(
+        settings = settings,
+        peerStatuses = statuses,
+        language = com.example.model.AppLanguage.CS,
+        nowEpochMs = nowMs,
+      )
+    assertEquals("Interkom", snapshot.title)
+    assertTrue(snapshot.autoAnswerBadgeVisible)
+    assertTrue(snapshot.isDndActive)
+    assertEquals("∞", snapshot.dndCountdownText)
+    assertTrue(snapshot.isSilentMode)
+    assertEquals(listOf("panel-hall", "panel-kitchen"), snapshot.contacts.map { it.contact.deviceId })
+    assertTrue(snapshot.contacts[0].isAvailableForCall)
+    assertFalse(snapshot.contacts[1].isAvailableForCall)
+  }
+
+  @Test
+  fun fullscreenPreviewDurationMath_normalizesStepsAndFormatsLabels() {
+    assertEquals(10, com.example.model.FullscreenPreviewDurationMath.DEFAULT_FULLSCREEN_SECONDS)
+    assertEquals(0, com.example.model.FullscreenPreviewDurationMath.sliderIndexForSeconds(10))
+    assertEquals(10, com.example.model.FullscreenPreviewDurationMath.secondsForSliderIndex(0))
+    assertEquals(600, com.example.model.FullscreenPreviewDurationMath.secondsForSliderIndex(com.example.model.FullscreenPreviewDurationMath.LAST_SLIDER_INDEX - 1))
+    assertEquals(
+      com.example.model.FullscreenPreviewDurationMath.FULLSCREEN_INFINITE_SECONDS,
+      com.example.model.FullscreenPreviewDurationMath.secondsForSliderIndex(com.example.model.FullscreenPreviewDurationMath.LAST_SLIDER_INDEX),
+    )
+    assertEquals(
+      com.example.model.FullscreenPreviewDurationMath.FULLSCREEN_INFINITE_SECONDS,
+      com.example.model.FullscreenPreviewDurationMath.normalizeDurationSeconds(-99),
+    )
+    assertTrue(com.example.model.FullscreenPreviewDurationMath.isInfinite(-1))
+    assertFalse(com.example.model.FullscreenPreviewDurationMath.isInfinite(600))
+
+    assertEquals("10 s", com.example.model.FullscreenPreviewDurationMath.formatDurationLabel(10, com.example.model.AppLanguage.CS))
+    assertEquals("1 min 30 s", com.example.model.FullscreenPreviewDurationMath.formatDurationLabel(90, com.example.model.AppLanguage.EN))
+    assertEquals("10 min", com.example.model.FullscreenPreviewDurationMath.formatDurationLabel(600, com.example.model.AppLanguage.CS))
+    assertEquals("∞", com.example.model.FullscreenPreviewDurationMath.formatDurationLabel(-1, com.example.model.AppLanguage.CS))
+
+    assertEquals("10 s", com.example.model.FullscreenPreviewDurationMath.formatCountdown(10))
+    assertEquals("1:05", com.example.model.FullscreenPreviewDurationMath.formatCountdown(65))
+    assertEquals("10:00", com.example.model.FullscreenPreviewDurationMath.formatCountdown(600))
+    assertEquals("∞", com.example.model.FullscreenPreviewDurationMath.formatCountdown(-1))
+  }
+
+  @Test
+  fun intercomRingtonePresets_synthesizeCleanAudioAndDoubleRingCadence() {
+    assertEquals(
+      com.example.model.IntercomRingtonePreset.CLASSIC_PHONE,
+      com.example.model.IntercomRingtonePreset.fromId(null),
+    )
+    assertEquals(
+      com.example.model.IntercomRingtonePreset.CLASSIC_PHONE.id,
+      com.example.model.IntercomSettings().ringtoneId,
+    )
+
+    val player = com.example.data.IntercomRingtonePlayer()
+    for (preset in com.example.model.IntercomRingtonePreset.entries) {
+      val pcm = player.synthesizePcmForPreset(preset, 0.8f)
+      assertTrue("PCM should not be empty for $preset", pcm.size > 44_100)
+      val peak = pcm.maxOf { kotlin.math.abs(it.toInt()) }
+      assertTrue("Peak amplitude should be clear yet non-clipping for $preset", peak in 12_000..28_000)
+    }
+
+    // Verify classic phone double-ring gap around 0.81s..0.85s stays near silent
+    val classicPcm = player.synthesizePcmForPreset(com.example.model.IntercomRingtonePreset.CLASSIC_PHONE, 1.0f)
+    val gapStart = (0.81 * 44_100).toInt()
+    val gapEnd = (0.85 * 44_100).toInt()
+    val gapPeak = (gapStart until gapEnd).maxOf { kotlin.math.abs(classicPcm[it].toInt()) }
+    assertTrue("Expected quiet gap between double-ring bursts, peak=$gapPeak", gapPeak < 800)
+  }
+
+  @Test
+  fun intercomRelayCodec_andConferenceCallState_roundTripCleanly() {
+    val payload = byteArrayOf(10, 20, 30, 40, -1, 127)
+    val encoded =
+      com.example.model.IntercomRelayCodec.encode(
+        originDeviceId = "panel-kuchyn",
+        originName = "Kuchyň",
+        payload = payload,
+      )
+    val decoded = com.example.model.IntercomRelayCodec.decode(encoded)
+    assertTrue(decoded != null)
+    assertEquals("panel-kuchyn", decoded!!.originDeviceId)
+    assertEquals("Kuchyň", decoded.originName)
+    assertTrue(decoded.data.contentEquals(payload))
+
+    val conferenceState =
+      com.example.model.IntercomCallState(
+        phase = com.example.model.IntercomCallPhase.IN_CALL,
+        peerDeviceId = "p1",
+        peerName = "Kuchyň, Obývák, Garáž",
+        participants =
+          listOf(
+            com.example.model.IntercomCallParticipant(deviceId = "p1", name = "Kuchyň", isConnecting = false),
+            com.example.model.IntercomCallParticipant(deviceId = "p2", name = "Obývák", isConnecting = false),
+            com.example.model.IntercomCallParticipant(deviceId = "p3", name = "Garáž", isConnecting = true),
+          ),
+        pendingJoinRequest = com.example.model.IncomingJoinRequest(deviceId = "p4", name = "Dílna"),
+      )
+    assertTrue(conferenceState.isConference)
+    assertEquals(2, conferenceState.connectedParticipantCount)
+    assertEquals("Dílna", conferenceState.pendingJoinRequest?.name)
+  }
+
+  @Test
+  fun cameraStreamRetryPolicy_preservesTcpAndHardwareOnTransientDrops() {
+    val policy = com.example.model.CameraStreamRetryPolicy
+
+    // LibVLC args include HW when requested and --rtsp-tcp for RTSP
+    val hwTcpArgs = policy.buildLibVlcArgs(isRtspSource = true, useRtspTcp = true, useHardwareDecoder = true)
+    assertTrue("--rtsp-tcp" in hwTcpArgs)
+    assertTrue("--drop-late-frames" in hwTcpArgs)
+    assertFalse("--avcodec-hw=none" in hwTcpArgs)
+
+    // Transient drop after video rendered: keeps TCP and HW, uses staggered fast delay
+    val transientDrop =
+      policy.nextRetryDecision(
+        currentAttempt = 0,
+        isRtspSource = true,
+        currentUseRtspTcp = true,
+        currentForceSoftwareDecoder = false,
+        hadRenderedVideo = true,
+        slotIndex = 2,
+      )
+    assertEquals(1, transientDrop.nextAttempt)
+    assertTrue(transientDrop.useRtspTcp)
+    assertFalse(transientDrop.forceSoftwareDecoder)
+    assertEquals(1_500L + 700L, transientDrop.reconnectDelayMs)
+
+    // Pre-frame failures: attempt 1 keeps HW & TCP; attempt 2 enables SW fallback; attempt 3 probes UDP
+    val fail1 = policy.nextRetryDecision(0, true, true, false, false, 0)
+    assertTrue(fail1.useRtspTcp)
+    assertFalse(fail1.forceSoftwareDecoder)
+
+    val fail2 = policy.nextRetryDecision(fail1.nextAttempt, true, fail1.useRtspTcp, fail1.forceSoftwareDecoder, false, 0)
+    assertTrue(fail2.useRtspTcp)
+    assertTrue(fail2.forceSoftwareDecoder)
+
+    val fail3 = policy.nextRetryDecision(fail2.nextAttempt, true, fail2.useRtspTcp, fail2.forceSoftwareDecoder, false, 0)
+    assertFalse(fail3.useRtspTcp)
+    assertTrue(fail3.forceSoftwareDecoder)
+  }
+
+  @Test
+  fun intercomCallNotificationHelper_attemptsAutoLaunchOnAutoAnswerWhenInBackground() {
+    val helper = com.example.data.IntercomCallNotificationHelper
+    assertFalse(helper.shouldAttemptAutoWindowLaunch(appCurrentlyInForeground = true, hasOverlayExemption = true, isAutoAnsweredCall = true))
+    assertTrue(helper.shouldAttemptAutoWindowLaunch(appCurrentlyInForeground = false, hasOverlayExemption = true, isAutoAnsweredCall = true))
+    assertTrue(helper.shouldAttemptAutoWindowLaunch(appCurrentlyInForeground = false, hasOverlayExemption = false, isAutoAnsweredCall = true))
+    assertTrue(helper.shouldAttemptAutoWindowLaunch(appCurrentlyInForeground = false, hasOverlayExemption = true, isAutoAnsweredCall = false))
+    assertFalse(helper.shouldAttemptAutoWindowLaunch(appCurrentlyInForeground = false, hasOverlayExemption = false, isAutoAnsweredCall = false))
   }
 }
 

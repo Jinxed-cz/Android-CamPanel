@@ -4,20 +4,27 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
@@ -32,6 +39,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,6 +71,8 @@ fun RadioSettingsTab(
   isSearching: Boolean,
   searchError: String?,
   favoriteRadios: List<FavoriteRadioStation>,
+  autoPlayOnLaunch: Boolean = false,
+  onToggleAutoPlayOnLaunch: (Boolean) -> Unit = {},
   onUserActivity: () -> Unit,
   onSearchRadios: (String) -> Unit,
   onLoadCzechRadios: () -> Unit,
@@ -84,38 +95,42 @@ fun RadioSettingsTab(
       cursorColor = palette.accentBright,
     )
 
-  Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    // Left column: Search internet radios (Radio Browser API)
-    Column(
-      modifier =
-        Modifier.weight(1.15f)
-          .fillMaxHeight()
-          .clip(RoundedCornerShape(10.dp))
-          .background(palette.surfaceElevated.copy(alpha = 0.6f))
-          .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
-          .padding(10.dp)
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+  BoxWithConstraints(modifier = modifier) {
+    val isNarrowPortrait = maxWidth < 620.dp
+
+    val searchColumn: @Composable (Modifier, Boolean) -> Unit = { colModifier, stacked ->
+      Column(
+        modifier =
+          colModifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.surfaceElevated.copy(alpha = 0.6f))
+            .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
+            .padding(10.dp)
       ) {
         Row(
+          modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Icon(
-            imageVector = Icons.Rounded.Radio,
-            contentDescription = null,
-            tint = palette.accentBright,
-            modifier = Modifier.size(18.dp),
-          )
-          Text(
-            text = tr(lang, "Vyhledat internetová rádia", "Search Internet Radios"),
-            style = MaterialTheme.typography.titleMedium,
-            color = palette.textPrimary,
-          )
-        }
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f).padding(end = 6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Radio,
+              contentDescription = null,
+              tint = palette.accentBright,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = tr(lang, "Vyhledat internetová rádia", "Search Internet Radios"),
+              style = MaterialTheme.typography.titleMedium,
+              color = palette.textPrimary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         OutlinedButton(
           onClick = {
             onUserActivity()
@@ -188,7 +203,9 @@ fun RadioSettingsTab(
       }
 
       LazyColumn(
-        modifier = Modifier.fillMaxWidth().weight(1f),
+        modifier =
+          if (stacked) Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 240.dp)
+          else Modifier.fillMaxWidth().weight(1f),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         if (searchResults.isEmpty() && !isSearching && searchError == null) {
@@ -282,17 +299,80 @@ fun RadioSettingsTab(
         }
       }
     }
+    }
 
-    // Right column: Saved Favorite Radios + Built-in presets info
-    Column(
-      modifier =
-        Modifier.weight(0.85f)
-          .fillMaxHeight()
-          .clip(RoundedCornerShape(10.dp))
-          .background(palette.surfaceElevated.copy(alpha = 0.6f))
-          .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
-          .padding(10.dp)
-    ) {
+    val favoritesColumn: @Composable (Modifier, Boolean) -> Unit = { colModifier, stacked ->
+      Column(
+        modifier =
+          colModifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.surfaceElevated.copy(alpha = 0.6f))
+            .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
+            .padding(10.dp)
+      ) {
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+              if (autoPlayOnLaunch) palette.accent.copy(alpha = 0.16f)
+              else palette.surface
+            )
+            .border(
+              1.dp,
+              if (autoPlayOnLaunch) palette.accentBright else palette.surfaceBorder,
+              RoundedCornerShape(8.dp),
+            )
+            .clickable {
+              onUserActivity()
+              onToggleAutoPlayOnLaunch(!autoPlayOnLaunch)
+            }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.PlayCircleOutline,
+          contentDescription = null,
+          tint = if (autoPlayOnLaunch) LiveEmerald else palette.textSecondary,
+          modifier = Modifier.size(20.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = tr(lang, "Zapnout rádio při spuštění", "Start radio on launch"),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text =
+              tr(
+                lang,
+                "Uloží poslední stanici a po startu aplikace ji spustí",
+                "Saves the last station and starts playback when app launches",
+              ),
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Switch(
+          checked = autoPlayOnLaunch,
+          onCheckedChange = { checked ->
+            onUserActivity()
+            onToggleAutoPlayOnLaunch(checked)
+          },
+          colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = LiveEmerald),
+          modifier = Modifier.testTag("radio_auto_play_switch"),
+        )
+      }
+
+      Spacer(Modifier.height(8.dp))
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +393,9 @@ fun RadioSettingsTab(
       Spacer(Modifier.height(6.dp))
 
       LazyColumn(
-        modifier = Modifier.fillMaxWidth().weight(1f),
+        modifier =
+          if (stacked) Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 240.dp)
+          else Modifier.fillMaxWidth().weight(1f),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         if (favoriteRadios.isEmpty()) {
@@ -386,6 +468,25 @@ fun RadioSettingsTab(
             }
           }
         }
+      }
+    }
+    }
+
+    if (isNarrowPortrait) {
+      Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        searchColumn(Modifier.fillMaxWidth(), true)
+        favoritesColumn(Modifier.fillMaxWidth(), true)
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        searchColumn(Modifier.weight(1.15f).fillMaxHeight(), false)
+        favoritesColumn(Modifier.weight(0.85f).fillMaxHeight(), false)
       }
     }
   }

@@ -36,7 +36,9 @@ data class OpenMeteoForecastResponse(
 data class OpenMeteoHourly(
   val time: List<String> = emptyList(),
   @Json(name = "temperature_2m") val temperature2m: List<Double?> = emptyList(),
+  val precipitation: List<Double?> = emptyList(),
   val rain: List<Double?> = emptyList(),
+  val showers: List<Double?> = emptyList(),
   val snowfall: List<Double?> = emptyList(),
   @Json(name = "surface_pressure") val surfacePressure: List<Double?> = emptyList(),
   @Json(name = "weather_code") val weatherCode: List<Int?> = emptyList(),
@@ -115,7 +117,7 @@ private interface OpenMeteoForecastApi {
     @Query("latitude") latitude: Double,
     @Query("longitude") longitude: Double,
     @Query("hourly")
-    hourly: String = "temperature_2m,rain,snowfall,surface_pressure,weather_code",
+    hourly: String = "temperature_2m,precipitation,rain,showers,snowfall,surface_pressure,weather_code",
     @Query("forecast_days") forecastDays: Int = 3,
     @Query("timezone") timezone: String = "auto",
   ): OpenMeteoForecastResponse
@@ -221,7 +223,7 @@ class WeatherRepository {
     val res =
       geocodingApi.searchLocations(
         query = trimmed,
-        count = 12,
+        count = 20,
         language = if (language == AppLanguage.EN) "en" else "cs",
       )
     val fallbackRegion = if (language == AppLanguage.EN) "World" else "Svět"
@@ -271,14 +273,26 @@ class WeatherRepository {
           val parsedDt = runCatching { LocalDateTime.parse(rawTime) }.getOrNull() ?: return@mapNotNull null
           val dayOffset = ChronoUnit.DAYS.between(today, parsedDt.toLocalDate()).toInt().coerceIn(0, 2)
 
+          val snowCm = (hourly.snowfall.getOrNull(idx) ?: 0.0).coerceAtLeast(0.0)
+          val stratiformRain = (hourly.rain.getOrNull(idx) ?: 0.0).coerceAtLeast(0.0)
+          val showerRain = (hourly.showers.getOrNull(idx) ?: 0.0).coerceAtLeast(0.0)
+          val rawPrecip = (hourly.precipitation.getOrNull(idx) ?: 0.0).coerceAtLeast(0.0)
+          val combinedLiquid = stratiformRain + showerRain
+          val rainMm =
+            when {
+              combinedLiquid > 0.0 -> maxOf(combinedLiquid, (rawPrecip - snowCm).coerceAtLeast(0.0))
+              snowCm <= 0.05 && rawPrecip > 0.0 -> rawPrecip
+              else -> 0.0
+            }
+
           AladinHourPoint(
             isoTime = rawTime,
             hourInt = parsedDt.hour,
             hourLabel = String.format(Locale.US, "%02d:00", parsedDt.hour),
             dayIndex = dayOffset,
             temperatureC = hourly.temperature2m.getOrNull(idx) ?: 0.0,
-            rainMm = hourly.rain.getOrNull(idx) ?: 0.0,
-            snowCm = hourly.snowfall.getOrNull(idx) ?: 0.0,
+            rainMm = rainMm,
+            snowCm = snowCm,
             pressureHpa = hourly.surfacePressure.getOrNull(idx) ?: 1013.0,
             weatherCode = hourly.weatherCode.getOrNull(idx) ?: 0,
           )

@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.model.CameraRecordingRuntimeStatus
 import com.example.model.CameraSlot
+import com.example.model.CameraStreamRetryPolicy
 import com.example.model.RecordingMode
 import com.example.ui.theme.DashTextMuted
 import com.example.ui.theme.DashTextPrimary
@@ -78,8 +80,19 @@ import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
 import com.example.ui.theme.OfflineRed
 import com.example.ui.theme.tr
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -135,6 +148,7 @@ fun CameraTile(
           )
         } else {
           CameraVideoFeed(
+            slotIndex = slot.slotIndex,
             streamUrl = playbackUrl,
             username = slot.username,
             password = slot.password,
@@ -244,8 +258,21 @@ fun CameraTile(
   }
 }
 
+private object LibVlcLifecycleCoordinator {
+  val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val workers = ConcurrentHashMap<String, CoroutineDispatcher>()
+
+  fun workerFor(key: String): CoroutineDispatcher =
+    workers.computeIfAbsent(key) { k ->
+      Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "LibVlc-$k").apply { isDaemon = true }
+      }.asCoroutineDispatcher()
+    }
+}
+
 @Composable
 private fun CameraVideoFeed(
+  slotIndex: Int,
   streamUrl: String,
   username: String,
   password: String,
@@ -253,24 +280,32 @@ private fun CameraVideoFeed(
   activeTileCount: Int,
   modifier: Modifier = Modifier,
 ) {
-  val isRtsp =
-    streamUrl.startsWith("rtsp://", ignoreCase = true) ||
-      streamUrl.startsWith("rtspt://", ignoreCase = true)
-  val isHttpMjpeg =
+  val lower = remember(streamUrl) { streamUrl.trim().lowercase(java.util.Locale.ROOT) }
+  val isLibVlcNativeProtocol =
+    lower.startsWith("rtsp://") ||
+      lower.startsWith("rtsps://") ||
+      lower.startsWith("rtspt://") ||
+      lower.startsWith("rtmp://") ||
+      lower.startsWith("rtmps://") ||
+      lower.startsWith("udp://") ||
+      lower.startsWith("rtp://") ||
+      lower.startsWith("mms://")
+  val isHttpMjpegOrFlv =
     CameraSlot.isHttpVideoOrMjpegUrl(streamUrl) &&
-      (streamUrl.contains("/video", ignoreCase = true) ||
-        streamUrl.contains("mjpeg", ignoreCase = true) ||
-        streamUrl.contains(".mjpg", ignoreCase = true) ||
-        streamUrl.contains("videostream", ignoreCase = true) ||
-        streamUrl.contains("action=stream", ignoreCase = true))
+      (lower.contains("/video") ||
+        lower.contains("mjpeg") ||
+        lower.contains(".mjpg") ||
+        lower.contains("video.cgi") ||
+        lower.contains("nphmotionjpeg") ||
+        lower.contains("videostream") ||
+        lower.contains("action=stream") ||
+        lower.contains(".flv"))
 
-  // Prefer LibVLC directly for all RTSP & HTTP-MJPEG live camera streams:
-  // LibVLC renders via TextureView + SW decode in multi-tile grids, avoiding MediaCodec
-  // concurrent-decoder exhaustion and SurfaceView first-frame stalls on home tiles.
-  val preferLibVlcDirectly = remember(streamUrl) { isRtsp || isHttpMjpeg }
+  // Prefer LibVLC directly for RTSP/RTSPS/RTMP/UDP/RTP/MMS, FLV, & HTTP-MJPEG live camera streams.
+  val preferLibVlcDirectly = remember(streamUrl) { isLibVlcNativeProtocol || isHttpMjpegOrFlv }
   val libVlcUrl =
     remember(streamUrl, username, password) {
-      if (isHttpMjpeg && username.isNotBlank() && !streamUrl.contains("@") && streamUrl.contains("://")) {
+      if (isHttpMjpegOrFlv && username.isNotBlank() && !streamUrl.contains("@") && streamUrl.contains("://")) {
         val schemeEnd = streamUrl.indexOf("://") + 3
         val encUser = java.net.URLEncoder.encode(username.trim(), "UTF-8").replace("+", "%20")
         val encPass = java.net.URLEncoder.encode(password, "UTF-8").replace("+", "%20")
@@ -283,9 +318,10 @@ private fun CameraVideoFeed(
 
   if (useLibVlc) {
     LibVlcVideoFeed(
+      slotIndex = slotIndex,
       rtspUrl = libVlcUrl,
       isFullscreen = isFullscreen,
-      useHardwareDecoder = isFullscreen || activeTileCount <= 1,
+      useHardwareDecoder = true,
       modifier = modifier,
     )
   } else {
@@ -474,24 +510,37 @@ private fun RtspExoPlayerFeed(
 
 @Composable
 private fun LibVlcVideoFeed(
+  slotIndex: Int,
   rtspUrl: String,
   isFullscreen: Boolean,
   useHardwareDecoder: Boolean,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val appContext = remember(context) { context.applicationContext }
   val lang = LocalAppLanguage.current
-  val isRtspSource = rtspUrl.startsWith("rtsp", ignoreCase = true)
+  val latestIsFullscreen by rememberUpdatedState(isFullscreen)
+  val isRtspSource = remember(rtspUrl) { rtspUrl.startsWith("rtsp", ignoreCase = true) }
   var isBuffering by remember(rtspUrl) { mutableStateOf(true) }
   var errorMsg by remember(rtspUrl) { mutableStateOf<String?>(null) }
   // Default to RTSP-over-TCP for reliable continuous frame delivery in multi-tile LAN streaming
   var useRtspTcp by remember(rtspUrl) { mutableStateOf(isRtspSource) }
+  var forceSoftwareDecoder by remember(rtspUrl) { mutableStateOf(false) }
   var reconnectNonce by remember(rtspUrl) { mutableIntStateOf(0) }
+  var retryAttempt by remember(rtspUrl) { mutableIntStateOf(0) }
+  var reconnectDelayMs by remember(rtspUrl) { mutableLongStateOf(1_500L) }
+  var isWaitingForReconnect by remember(rtspUrl) { mutableStateOf(false) }
   var lastProgressMs by remember(rtspUrl) { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+  var connectStartMs by remember(rtspUrl) { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
   var hasRenderedVideo by remember(rtspUrl) { mutableStateOf(false) }
 
+  val effectiveHardwareDecoder = useHardwareDecoder && !forceSoftwareDecoder
+  val workerKey = remember(slotIndex, rtspUrl) { "slot_$slotIndex" }
+  val workerDispatcher = remember(workerKey) { LibVlcLifecycleCoordinator.workerFor(workerKey) }
+
+  // Persistent VLCVideoLayout per slot+URL so TextureView & SurfaceTexture are never destroyed on reconnect
   val vlcLayout =
-    remember(rtspUrl) {
+    remember(slotIndex, rtspUrl) {
       VLCVideoLayout(context).apply {
         layoutParams =
           ViewGroup.LayoutParams(
@@ -504,6 +553,29 @@ private fun LibVlcVideoFeed(
   val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
   var activePlayer by remember(rtspUrl) { mutableStateOf<MediaPlayer?>(null) }
 
+  fun scheduleReconnect(message: String? = null) {
+    if (isWaitingForReconnect) return
+    val decision =
+      CameraStreamRetryPolicy.nextRetryDecision(
+        currentAttempt = retryAttempt,
+        isRtspSource = isRtspSource,
+        currentUseRtspTcp = useRtspTcp,
+        currentForceSoftwareDecoder = forceSoftwareDecoder,
+        hadRenderedVideo = hasRenderedVideo,
+        slotIndex = slotIndex,
+      )
+    hasRenderedVideo = false
+    isBuffering = true
+    errorMsg = message
+    useRtspTcp = decision.useRtspTcp
+    if (useHardwareDecoder && decision.forceSoftwareDecoder) {
+      forceSoftwareDecoder = true
+    }
+    retryAttempt = decision.nextAttempt
+    reconnectDelayMs = decision.reconnectDelayMs
+    isWaitingForReconnect = true
+  }
+
   LaunchedEffect(isFullscreen, activePlayer) {
     activePlayer?.let { player ->
       runCatching {
@@ -511,119 +583,187 @@ private fun LibVlcVideoFeed(
         player.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
       }
     }
+    vlcLayout.post { vlcLayout.requestLayout() }
   }
 
-  // Watchdog: if frames stop progressing for > 9 seconds after starting, restart cleanly
-  LaunchedEffect(rtspUrl, reconnectNonce, useRtspTcp) {
+  // Wait after triggering off-main-thread teardown so IP cameras cleanly close their previous RTSP slot
+  LaunchedEffect(rtspUrl, isWaitingForReconnect, retryAttempt) {
+    if (isWaitingForReconnect) {
+      delay(reconnectDelayMs)
+      connectStartMs = android.os.SystemClock.elapsedRealtime()
+      lastProgressMs = connectStartMs
+      isWaitingForReconnect = false
+      reconnectNonce++
+    }
+  }
+
+  // Watchdog: recover if running stream genuinely stalls (> 22 s) OR initial connection hangs (> 22 s)
+  LaunchedEffect(rtspUrl, reconnectNonce, useRtspTcp, effectiveHardwareDecoder, isWaitingForReconnect) {
+    if (isWaitingForReconnect) return@LaunchedEffect
     while (isActive) {
-      delay(3000L)
-      val elapsedSinceFrame = android.os.SystemClock.elapsedRealtime() - lastProgressMs
-      if (hasRenderedVideo && elapsedSinceFrame > 9000L) {
-        lastProgressMs = android.os.SystemClock.elapsedRealtime()
-        isBuffering = true
-        reconnectNonce++
+      delay(3_000L)
+      val now = android.os.SystemClock.elapsedRealtime()
+      val stalledRunning =
+        hasRenderedVideo && (now - lastProgressMs > CameraStreamRetryPolicy.RUNNING_STALL_TIMEOUT_MS)
+      val stalledConnecting =
+        !hasRenderedVideo && (now - connectStartMs > CameraStreamRetryPolicy.CONNECTING_STALL_TIMEOUT_MS)
+      if (stalledRunning || stalledConnecting) {
+        scheduleReconnect(message = tr(lang, "Obnovuji spojení…", "Reconnecting…"))
         break
       }
     }
   }
 
-  DisposableEffect(rtspUrl, useRtspTcp, useHardwareDecoder, reconnectNonce) {
-    var libVlc: LibVLC? = null
-    var mediaPlayer: MediaPlayer? = null
+  DisposableEffect(
+    rtspUrl,
+    useRtspTcp,
+    effectiveHardwareDecoder,
+    reconnectNonce,
+    isWaitingForReconnect,
+  ) {
+    if (isWaitingForReconnect) {
+      return@DisposableEffect onDispose {}
+    }
 
-    runCatching {
-      val args =
-        arrayListOf(
-          "--network-caching=500",
-          "--live-caching=500",
-          "--clock-jitter=0",
-          "--clock-synchro=0",
-        ).apply {
-          if (!useHardwareDecoder) {
-            add("--avcodec-hw=none")
-          }
-          if (isRtspSource && useRtspTcp) {
-            add("--rtsp-tcp")
-          }
-        }
-      libVlc = LibVLC(context, args)
-      mediaPlayer =
-        MediaPlayer(libVlc).apply {
-          attachViews(vlcLayout, null, false, /* textureView= */ true)
-          volume = if (isFullscreen) 100 else 0
-          videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
-          setEventListener { event ->
-            when (event.type) {
-              MediaPlayer.Event.Playing,
-              MediaPlayer.Event.Vout,
-              MediaPlayer.Event.TimeChanged,
-              MediaPlayer.Event.PositionChanged -> {
-                mainHandler.post {
-                  lastProgressMs = android.os.SystemClock.elapsedRealtime()
-                  if (event.type == MediaPlayer.Event.Vout || event.type == MediaPlayer.Event.TimeChanged) {
-                    hasRenderedVideo = true
-                    isBuffering = false
-                    errorMsg = null
+    val sessionAlive = AtomicBoolean(true)
+    val createdLibVlc = java.util.concurrent.atomic.AtomicReference<LibVLC?>(null)
+    val createdPlayer = java.util.concurrent.atomic.AtomicReference<MediaPlayer?>(null)
+    val attachedToView = AtomicBoolean(false)
+    connectStartMs = android.os.SystemClock.elapsedRealtime()
+    lastProgressMs = connectStartMs
+
+    // Run LibVLC native initialization & RTSP open on serialized background worker so UI thread never stalls
+    LibVlcLifecycleCoordinator.scope.launch(workerDispatcher) {
+      if (!sessionAlive.get()) return@launch
+
+      val initOutcome =
+        runCatching {
+          val args =
+            CameraStreamRetryPolicy.buildLibVlcArgs(
+              isRtspSource = isRtspSource,
+              useRtspTcp = useRtspTcp,
+              useHardwareDecoder = effectiveHardwareDecoder,
+            )
+          val vlc = LibVLC(appContext, args)
+          createdLibVlc.set(vlc)
+          val player =
+            MediaPlayer(vlc).apply {
+              volume = if (latestIsFullscreen) 100 else 0
+              videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+              setEventListener { event ->
+                if (!sessionAlive.get()) return@setEventListener
+                when (event.type) {
+                  MediaPlayer.Event.Playing,
+                  MediaPlayer.Event.Vout,
+                  MediaPlayer.Event.TimeChanged,
+                  MediaPlayer.Event.PositionChanged -> {
+                    mainHandler.post {
+                      if (!sessionAlive.get()) return@post
+                      lastProgressMs = android.os.SystemClock.elapsedRealtime()
+                      if (event.type == MediaPlayer.Event.Vout ||
+                        event.type == MediaPlayer.Event.TimeChanged
+                      ) {
+                        hasRenderedVideo = true
+                        isBuffering = false
+                        errorMsg = null
+                        retryAttempt = 0
+                      }
+                    }
                   }
-                }
-              }
-              MediaPlayer.Event.Buffering -> {
-                if (event.buffering >= 100f) {
-                  mainHandler.post {
-                    lastProgressMs = android.os.SystemClock.elapsedRealtime()
-                    isBuffering = false
+                  MediaPlayer.Event.Buffering -> {
+                    if (event.buffering >= 100f) {
+                      mainHandler.post {
+                        if (!sessionAlive.get()) return@post
+                        lastProgressMs = android.os.SystemClock.elapsedRealtime()
+                        isBuffering = false
+                      }
+                    }
                   }
-                }
-              }
-              MediaPlayer.Event.EndReached -> {
-                mainHandler.post {
-                  hasRenderedVideo = false
-                  isBuffering = true
-                  reconnectNonce++
-                }
-              }
-              MediaPlayer.Event.EncounteredError -> {
-                mainHandler.post {
-                  isBuffering = false
-                  hasRenderedVideo = false
-                  if (isRtspSource && useRtspTcp) {
-                    // Retry once with UDP transport in case camera/NVR rejects TCP interleaved
-                    useRtspTcp = false
-                  } else {
-                    errorMsg = tr(lang, "Stream kamery nedostupný", "Camera stream unavailable")
+                  MediaPlayer.Event.EndReached -> {
+                    mainHandler.post {
+                      if (!sessionAlive.get()) return@post
+                      scheduleReconnect(
+                        message = tr(lang, "Spojení ukončeno, obnovuji…", "Stream ended, reconnecting…"),
+                      )
+                    }
+                  }
+                  MediaPlayer.Event.EncounteredError -> {
+                    mainHandler.post {
+                      if (!sessionAlive.get()) return@post
+                      scheduleReconnect(
+                        message = tr(lang, "Kamera nedostupná, zkouším znovu…", "Camera unavailable, retrying…"),
+                      )
+                    }
                   }
                 }
               }
             }
-          }
+          createdPlayer.set(player)
+          val media =
+            Media(vlc, Uri.parse(rtspUrl)).apply {
+              setHWDecoderEnabled(effectiveHardwareDecoder, false)
+              addOption(":network-caching=1000")
+              addOption(":live-caching=1000")
+              if (isRtspSource && useRtspTcp) addOption(":rtsp-tcp")
+            }
+          player.media = media
+          media.release()
+          player
         }
-      activePlayer = mediaPlayer
 
-      val media =
-        Media(libVlc, Uri.parse(rtspUrl)).apply {
-          setHWDecoderEnabled(useHardwareDecoder, false)
-          addOption(":network-caching=500")
-          addOption(":live-caching=500")
-          if (isRtspSource && useRtspTcp) addOption(":rtsp-tcp")
+      val player =
+        initOutcome.getOrElse { err ->
+          val partialPlayer = createdPlayer.getAndSet(null)
+          val partialVlc = createdLibVlc.getAndSet(null)
+          runCatching { partialPlayer?.setEventListener(null) }
+          runCatching { partialPlayer?.release() }
+          runCatching { partialVlc?.release() }
+          if (sessionAlive.get()) {
+            withContext(Dispatchers.Main) {
+              if (sessionAlive.get()) {
+                scheduleReconnect(message = err.localizedMessage ?: "Chyba VLC přehrávače")
+              }
+            }
+          }
+          return@launch
         }
-      mediaPlayer?.media = media
-      media.release()
-      vlcLayout.post {
-        runCatching { mediaPlayer?.play() }
+
+      if (!sessionAlive.get()) return@launch
+
+      withContext(Dispatchers.Main) {
+        if (!sessionAlive.get()) return@withContext
+        activePlayer = player
+        runCatching {
+          player.attachViews(vlcLayout, null, false, /* textureView= */ true)
+          attachedToView.set(true)
+          player.volume = if (latestIsFullscreen) 100 else 0
+          player.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+          vlcLayout.requestLayout()
+          player.play()
+        }.onFailure { err ->
+          scheduleReconnect(message = err.localizedMessage ?: "Chyba spuštění streamu")
+        }
       }
-    }.onFailure { err ->
-      isBuffering = false
-      errorMsg = err.localizedMessage ?: "Chyba VLC přehrávače"
     }
 
     onDispose {
+      sessionAlive.set(false)
       activePlayer = null
-      runCatching {
-        mediaPlayer?.setEventListener(null)
-        mediaPlayer?.stop()
-        mediaPlayer?.detachViews()
-        mediaPlayer?.release()
-        libVlc?.release()
+      // Queue teardown strictly FIFO onto the same single-threaded worker so UI thread never blocks
+      // on MediaPlayer.stop() and old RTSP sockets always close completely before next connect.
+      LibVlcLifecycleCoordinator.scope.launch(workerDispatcher + NonCancellable) {
+        val playerRef = createdPlayer.getAndSet(null)
+        val vlcRef = createdLibVlc.getAndSet(null)
+        val wasAttached = attachedToView.getAndSet(false)
+        runCatching { playerRef?.setEventListener(null) }
+        runCatching { playerRef?.stop() }
+        if (wasAttached && playerRef != null) {
+          withContext(Dispatchers.Main.immediate) {
+            runCatching { playerRef.detachViews() }
+          }
+        }
+        runCatching { playerRef?.release() }
+        runCatching { vlcRef?.release() }
       }
     }
   }

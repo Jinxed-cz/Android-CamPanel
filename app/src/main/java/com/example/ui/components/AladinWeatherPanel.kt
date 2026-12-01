@@ -71,9 +71,13 @@ import com.example.ui.theme.LocalWeatherGraphPalette
 import com.example.ui.theme.OfflineRed
 import com.example.ui.theme.WeatherGraphPalette
 import com.example.ui.theme.tr
+import java.time.Duration
+import java.time.LocalDateTime
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -86,6 +90,7 @@ fun AladinWeatherPanel(
   toggles: WeatherMetricToggle,
   locationName: String,
   activeProvider: WeatherProvider = WeatherProvider.ALADIN,
+  currentTimeMinuteKey: String = "",
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalDashPalette.current
@@ -191,7 +196,11 @@ fun AladinWeatherPanel(
       is WeatherUiState.Error -> {
         val cached = weatherState.cachedData
         if (cached != null) {
-          ForecastBody(data = cached, toggles = toggles)
+          ForecastBody(
+            data = cached,
+            toggles = toggles,
+            currentTimeMinuteKey = currentTimeMinuteKey,
+          )
         } else {
           Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
@@ -203,7 +212,11 @@ fun AladinWeatherPanel(
         }
       }
       is WeatherUiState.Ready -> {
-        ForecastBody(data = weatherState.data, toggles = toggles)
+        ForecastBody(
+          data = weatherState.data,
+          toggles = toggles,
+          currentTimeMinuteKey = currentTimeMinuteKey,
+        )
       }
     }
   }
@@ -237,7 +250,11 @@ private fun LegendDot(label: String, color: Color) {
 }
 
 @Composable
-private fun ForecastBody(data: AladinForecastData, toggles: WeatherMetricToggle) {
+private fun ForecastBody(
+  data: AladinForecastData,
+  toggles: WeatherMetricToggle,
+  currentTimeMinuteKey: String = "",
+) {
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val isVeryCompactHeight = maxHeight < 185.dp
     val sectionGap = if (isVeryCompactHeight) 3.dp else 5.dp
@@ -264,6 +281,7 @@ private fun ForecastBody(data: AladinForecastData, toggles: WeatherMetricToggle)
       AladinMeteogramCanvas(
         points = data.hourlyPoints,
         toggles = toggles,
+        currentTimeMinuteKey = currentTimeMinuteKey,
         modifier = Modifier.fillMaxWidth().weight(1f),
       )
     }
@@ -442,23 +460,30 @@ private fun DaySummaryStrip(
             modifier = Modifier.widthIn(max = tempMaxWidthDp),
           )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           if (toggles.showRain) {
+            val hasRain = summary.totalRainMm >= 0.1
             Text(
               text = String.format(Locale.US, "%.1fmm", summary.totalRainMm),
               style = MaterialTheme.typography.labelSmall,
-              color = weatherPalette.rainBar,
-              fontSize = 10.sp,
-              lineHeight = 11.sp,
+              color = if (hasRain) Color(0xFF7DD3FC) else weatherPalette.rainBar.copy(alpha = 0.85f),
+              fontSize = 11.5.sp,
+              lineHeight = 13.sp,
+              fontWeight = if (hasRain) FontWeight.Bold else FontWeight.SemiBold,
             )
           }
           if (toggles.showSnow && (summary.totalSnowCm > 0.0 || !toggles.showRain)) {
+            val hasSnow = summary.totalSnowCm >= 0.1
             Text(
               text = String.format(Locale.US, "%.1fcm", summary.totalSnowCm),
               style = MaterialTheme.typography.labelSmall,
               color = weatherPalette.snowBar,
-              fontSize = 10.sp,
-              lineHeight = 11.sp,
+              fontSize = 11.5.sp,
+              lineHeight = 13.sp,
+              fontWeight = if (hasSnow) FontWeight.Bold else FontWeight.SemiBold,
             )
           }
         }
@@ -572,7 +597,7 @@ internal fun computePrecipGrid(
   val maxRain = if (showRain) points.maxOfOrNull { it.rainMm } ?: 0.0 else 0.0
   val maxSnow = if (showSnow) points.maxOfOrNull { it.snowCm } ?: 0.0 else 0.0
   val rawPeak = maxOf(maxRain, maxSnow)
-  val candidates = listOf(2.0, 4.0, 6.0, 10.0, 15.0, 20.0, 30.0, 50.0)
+  val candidates = listOf(1.0, 2.0, 3.0, 4.0, 6.0, 10.0, 15.0, 20.0, 30.0, 50.0)
   val maxValue = candidates.firstOrNull { rawPeak <= it } ?: ceil(rawPeak / 10.0) * 10.0
   val unitLabel = if (showSnow && !showRain) "cm" else "mm"
   return PrecipGridSpec(
@@ -582,12 +607,104 @@ internal fun computePrecipGrid(
   )
 }
 
-private fun formatPrecipTick(value: Double, unit: String): String {
-  val roundedInt = value.roundToInt()
-  return if (kotlin.math.abs(value - roundedInt) < 0.05) {
-    "$roundedInt$unit"
+internal data class CurrentTimeChartSample(
+  val exactIndex: Float,
+  val temperatureC: Double,
+  val timeLabel: String,
+)
+
+internal fun computeCurrentTimeSample(
+  points: List<AladinHourPoint>,
+  now: LocalDateTime = LocalDateTime.now(),
+): CurrentTimeChartSample? {
+  if (points.isEmpty()) return null
+  val parsed =
+    points.mapIndexedNotNull { index, point ->
+      runCatching { LocalDateTime.parse(point.isoTime) }.getOrNull()?.let { dt ->
+        Triple(index, dt, point)
+      }
+    }
+  if (parsed.isEmpty()) return null
+
+  val timeLabel = String.format(Locale.US, "%02d:%02d", now.hour, now.minute)
+  val first = parsed.first()
+  val last = parsed.last()
+
+  if (now.isBefore(first.second)) {
+    val minutesBefore = Duration.between(now, first.second).toMinutes()
+    return if (minutesBefore in 0L..90L) {
+      CurrentTimeChartSample(
+        exactIndex = first.first.toFloat(),
+        temperatureC = first.third.temperatureC,
+        timeLabel = timeLabel,
+      )
+    } else {
+      null
+    }
+  }
+
+  if (now.isAfter(last.second)) {
+    val minutesAfter = Duration.between(last.second, now).toMinutes()
+    return if (minutesAfter in 0L..60L) {
+      CurrentTimeChartSample(
+        exactIndex = last.first.toFloat(),
+        temperatureC = last.third.temperatureC,
+        timeLabel = timeLabel,
+      )
+    } else {
+      null
+    }
+  }
+
+  if (parsed.size == 1) {
+    return CurrentTimeChartSample(
+      exactIndex = first.first.toFloat(),
+      temperatureC = first.third.temperatureC,
+      timeLabel = timeLabel,
+    )
+  }
+
+  for (k in 0 until parsed.lastIndex) {
+    val p0 = parsed[k]
+    val p1 = parsed[k + 1]
+    if (!now.isBefore(p0.second) && !now.isAfter(p1.second)) {
+      val totalSec = Duration.between(p0.second, p1.second).seconds.coerceAtLeast(1L)
+      val elapsedSec = Duration.between(p0.second, now).seconds.coerceIn(0L, totalSec)
+      val frac = elapsedSec.toFloat() / totalSec.toFloat()
+      val exactIdx = p0.first.toFloat() + (p1.first - p0.first).toFloat() * frac
+      val interpTemp = p0.third.temperatureC + (p1.third.temperatureC - p0.third.temperatureC) * frac
+      return CurrentTimeChartSample(
+        exactIndex = exactIdx,
+        temperatureC = interpTemp,
+        timeLabel = timeLabel,
+      )
+    }
+  }
+  return null
+}
+
+private fun evaluateHermiteCubicY(c0: Offset, c1: Offset, targetX: Float): Float {
+  val dx = c1.x - c0.x
+  if (dx <= 1e-4f) return (c0.y + c1.y) * 0.5f
+  val tx = ((targetX - c0.x) / dx).coerceIn(0f, 1f)
+  var lo = 0f
+  var hi = 1f
+  repeat(8) {
+    val mid = (lo + hi) * 0.5f
+    val bx = 1.5f * mid - 1.5f * mid * mid + mid * mid * mid
+    if (bx < tx) lo = mid else hi = mid
+  }
+  val u = (lo + hi) * 0.5f
+  val smoothU = 3f * u * u - 2f * u * u * u
+  return c0.y + (c1.y - c0.y) * smoothU
+}
+
+private fun formatCurrentTemperatureLabel(tempC: Double): String {
+  val clean = if (abs(tempC) < 0.05) 0.0 else tempC
+  return if (clean > 0.0) {
+    String.format(Locale.US, "+%.1f°C", clean)
   } else {
-    String.format(Locale.US, "%.1f%s", value, unit)
+    String.format(Locale.US, "%.1f°C", clean)
   }
 }
 
@@ -595,6 +712,7 @@ private fun formatPrecipTick(value: Double, unit: String): String {
 private fun AladinMeteogramCanvas(
   points: List<AladinHourPoint>,
   toggles: WeatherMetricToggle,
+  currentTimeMinuteKey: String = "",
   modifier: Modifier = Modifier,
 ) {
   if (points.isEmpty()) return
@@ -604,15 +722,19 @@ private fun AladinMeteogramCanvas(
   val minTemp = points.minOf { it.temperatureC }
   val maxTemp = points.maxOf { it.temperatureC }
   val tempGrid = computeTemperatureGrid(minTemp, maxTemp)
-  val showPrecipAxis = toggles.showRain || toggles.showSnow
   val precipGrid = computePrecipGrid(points, toggles.showRain, toggles.showSnow)
+  val currentTimeSample =
+    remember(points, currentTimeMinuteKey) {
+      computeCurrentTimeSample(points, LocalDateTime.now())
+    }
   val textMeasurer = rememberTextMeasurer()
 
-  // Distinct high-visibility rain blue & pure white snow colors
+  // High-visibility cyan/cobalt rain & bright ice-white snow colors
+  val rainHighlightColor = Color(0xFF7DD3FC)
   val rainTopColor = Color(0xFF38BDF8)
-  val rainBottomColor = Color(0xFF1D4ED8)
+  val rainBottomColor = Color(0xFF1E40AF)
   val snowBrightColor = Color.White
-  val snowBottomColor = Color(0xFFDCEEFF)
+  val snowBottomColor = Color(0xFFBAE6FD)
 
   Box(
     modifier =
@@ -626,7 +748,7 @@ private fun AladinMeteogramCanvas(
       if (n < 2) return@Canvas
 
       val leftGutterPx = if (toggles.showTemperature) 31.dp.toPx() else 0f
-      val rightGutterPx = if (showPrecipAxis) 31.dp.toPx() else 0f
+      val rightGutterPx = 0f
       val topPad = 6.dp.toPx()
       val bottomPad = 5.dp.toPx()
       val chartLeft = leftGutterPx
@@ -643,9 +765,11 @@ private fun AladinMeteogramCanvas(
         return chartBottom - norm * chartHeight
       }
 
-      val precipMaxHeight = chartHeight * 0.72f
+      // Visually keep precipitation in roughly the lower half (~45%) so heavy rain has headroom
+      val precipMaxHeight = chartHeight * 0.45f
       fun precipToY(amount: Double): Float {
-        val norm = (amount / precipGrid.maxValue).toFloat().coerceIn(0f, 1f)
+        val ratio = (amount / precipGrid.maxValue).coerceIn(0.0, 1.0)
+        val norm = ratio.pow(0.72).toFloat()
         return chartBottom - norm * precipMaxHeight
       }
 
@@ -725,38 +849,6 @@ private fun AladinMeteogramCanvas(
         )
       }
 
-      // Right-hand precipitation intensity reference ticks (mid & top)
-      if (showPrecipAxis) {
-        val precipTickColor = if (toggles.showRain) rainTopColor else snowBrightColor
-        val precipTicks = listOf(precipGrid.midValue, precipGrid.maxValue)
-        precipTicks.forEach { tickVal ->
-          val y = precipToY(tickVal)
-          drawLine(
-            color = precipTickColor.copy(alpha = 0.22f),
-            start = Offset(chartLeft, y),
-            end = Offset(chartRight, y),
-            strokeWidth = 1f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 6f), 0f),
-          )
-          val tickLabel = formatPrecipTick(tickVal, precipGrid.unitLabel)
-          val textLayout =
-            textMeasurer.measure(
-              text = tickLabel,
-              style =
-                TextStyle(
-                  fontFamily = JetBrainsMonoFamily,
-                  fontSize = 8.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  color = precipTickColor.copy(alpha = 0.88f),
-                ),
-            )
-          val textX = (chartRight + 4.dp.toPx()).coerceAtMost((size.width - textLayout.size.width).coerceAtLeast(0f))
-          val textY =
-            (y - textLayout.size.height / 2f).coerceIn(0f, (size.height - textLayout.size.height).coerceAtLeast(0f))
-          drawText(textLayout, topLeft = Offset(textX, textY))
-        }
-      }
-
       // Day separator lines at 1/3 and 2/3 of the chart plot area
       val sepColor = Color(0xFF23324D)
       drawLine(
@@ -773,26 +865,20 @@ private fun AladinMeteogramCanvas(
       )
 
       val stepX = chartWidth / (n - 1).coerceAtLeast(1)
-      val slotWidth = (chartWidth / n).coerceAtLeast(3.dp.toPx())
+      val slotWidth = (chartWidth / n).coerceAtLeast(3.5.dp.toPx())
       val minBarHeightPx = 4.dp.toPx()
 
-      // 1. Rain area + vivid blue bars (bottom-aligned)
+      // 1. Visual-only Rain area + columns (no numeric labels in graph)
       if (toggles.showRain) {
         val rainAreaPath = Path().apply { moveTo(chartLeft, chartBottom) }
         val rainLinePath = Path()
         var hasAnyRain = false
-        var peakRainIdx = -1
-        var peakRainVal = 0.0
 
         points.forEachIndexed { idx, pt ->
           val x = (chartLeft + idx * stepX).coerceIn(chartLeft, chartRight)
           val y =
             if (pt.rainMm >= 0.05) {
               hasAnyRain = true
-              if (pt.rainMm > peakRainVal) {
-                peakRainVal = pt.rainMm
-                peakRainIdx = idx
-              }
               precipToY(pt.rainMm).coerceAtMost(chartBottom - minBarHeightPx)
             } else {
               chartBottom
@@ -808,15 +894,20 @@ private fun AladinMeteogramCanvas(
             path = rainAreaPath,
             brush =
               Brush.verticalGradient(
-                colors = listOf(rainTopColor.copy(alpha = 0.34f), rainBottomColor.copy(alpha = 0.08f)),
+                colors =
+                  listOf(
+                    rainHighlightColor.copy(alpha = 0.56f),
+                    rainTopColor.copy(alpha = 0.36f),
+                    rainBottomColor.copy(alpha = 0.18f),
+                  ),
                 startY = chartBottom - precipMaxHeight,
                 endY = chartBottom,
               ),
           )
           drawPath(
             path = rainLinePath,
-            color = rainTopColor.copy(alpha = 0.85f),
-            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            color = rainHighlightColor.copy(alpha = 0.95f),
+            style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
         }
 
@@ -824,83 +915,63 @@ private fun AladinMeteogramCanvas(
           if (pt.rainMm >= 0.05) {
             val hasCoincidentSnow = toggles.showSnow && pt.snowCm >= 0.05
             val barW =
-              if (hasCoincidentSnow) (slotWidth * 0.45f).coerceAtLeast(2.2.dp.toPx())
-              else (slotWidth * 0.82f).coerceAtLeast(2.8.dp.toPx())
+              if (hasCoincidentSnow) (slotWidth * 0.50f).coerceAtLeast(2.6.dp.toPx())
+              else (slotWidth * 0.96f).coerceAtLeast(3.5.dp.toPx())
             val centerX = chartLeft + idx * stepX
             val leftX =
               if (hasCoincidentSnow) (centerX - barW).coerceIn(chartLeft, (chartRight - barW).coerceAtLeast(chartLeft))
               else (centerX - barW / 2f).coerceIn(chartLeft, (chartRight - barW).coerceAtLeast(chartLeft))
             val barTop = precipToY(pt.rainMm).coerceAtMost(chartBottom - minBarHeightPx)
             val barH = (chartBottom - barTop).coerceAtLeast(minBarHeightPx)
+            val isHeavyRain = pt.rainMm >= precipGrid.maxValue * 0.45
+
+            if (isHeavyRain) {
+              val glowPad = 1.4.dp.toPx()
+              drawRoundRect(
+                color = rainHighlightColor.copy(alpha = 0.28f),
+                topLeft =
+                  Offset(
+                    (leftX - glowPad).coerceAtLeast(chartLeft),
+                    (barTop - glowPad).coerceAtLeast(chartTop),
+                  ),
+                size = Size(barW + glowPad * 2f, (barH + glowPad).coerceAtMost(chartBottom - chartTop)),
+                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+              )
+            }
 
             drawRoundRect(
               brush =
                 Brush.verticalGradient(
-                  colors = listOf(rainTopColor, rainBottomColor),
+                  colors = listOf(rainHighlightColor, rainTopColor, rainBottomColor),
                   startY = barTop,
                   endY = chartBottom,
                 ),
               topLeft = Offset(leftX, barTop),
               size = Size(barW, barH),
-              cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+              cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
             )
-            // Bright top edge for instant bar readability
+            // Bright horizontal cap on every rain column so intensity pops cleanly
             drawLine(
-              color = Color(0xFFBAE6FD),
+              color = Color(0xFFE0F2FE),
               start = Offset(leftX, barTop),
               end = Offset(leftX + barW, barTop),
-              strokeWidth = 1.3.dp.toPx(),
+              strokeWidth = 1.9.dp.toPx(),
             )
           }
         }
-
-        if (peakRainIdx >= 0 && peakRainVal >= 0.2) {
-          val label = String.format(Locale.US, "%.1fmm", peakRainVal)
-          val textLayout =
-            textMeasurer.measure(
-              text = label,
-              style =
-                TextStyle(
-                  fontFamily = JetBrainsMonoFamily,
-                  fontSize = 8.5.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = Color(0xFFE0F2FE),
-                ),
-            )
-          val peakY = precipToY(peakRainVal).coerceAtMost(chartBottom - minBarHeightPx)
-          val badgeW = textLayout.size.width + 6.dp.toPx()
-          val badgeH = textLayout.size.height + 2.dp.toPx()
-          val badgeX =
-            (chartLeft + peakRainIdx * stepX - badgeW / 2f)
-              .coerceIn(chartLeft + 2.dp.toPx(), (chartRight - badgeW - 2.dp.toPx()).coerceAtLeast(chartLeft))
-          val badgeY = (peakY - badgeH - 3.dp.toPx()).coerceAtLeast(chartTop)
-          drawRoundRect(
-            color = Color(0xFF0C4A6E).copy(alpha = 0.88f),
-            topLeft = Offset(badgeX, badgeY),
-            size = Size(badgeW, badgeH),
-            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-          )
-          drawText(textLayout, topLeft = Offset(badgeX + 3.dp.toPx(), badgeY + 1.dp.toPx()))
-        }
       }
 
-      // 2. Snow area + crisp pure-white bars (bottom-aligned, side-by-side when overlapping rain)
+      // 2. Visual-only Snow area + bright ice-white columns (no numeric labels in graph)
       if (toggles.showSnow) {
         val snowAreaPath = Path().apply { moveTo(chartLeft, chartBottom) }
         val snowLinePath = Path()
         var hasAnySnow = false
-        var peakSnowIdx = -1
-        var peakSnowVal = 0.0
 
         points.forEachIndexed { idx, pt ->
           val x = (chartLeft + idx * stepX).coerceIn(chartLeft, chartRight)
           val y =
             if (pt.snowCm >= 0.05) {
               hasAnySnow = true
-              if (pt.snowCm > peakSnowVal) {
-                peakSnowVal = pt.snowCm
-                peakSnowIdx = idx
-              }
               precipToY(pt.snowCm).coerceAtMost(chartBottom - minBarHeightPx)
             } else {
               chartBottom
@@ -916,15 +987,15 @@ private fun AladinMeteogramCanvas(
             path = snowAreaPath,
             brush =
               Brush.verticalGradient(
-                colors = listOf(snowBrightColor.copy(alpha = 0.28f), snowBottomColor.copy(alpha = 0.06f)),
+                colors = listOf(snowBrightColor.copy(alpha = 0.44f), snowBottomColor.copy(alpha = 0.14f)),
                 startY = chartBottom - precipMaxHeight,
                 endY = chartBottom,
               ),
           )
           drawPath(
             path = snowLinePath,
-            color = snowBrightColor.copy(alpha = 0.90f),
-            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            color = snowBrightColor.copy(alpha = 0.95f),
+            style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
         }
 
@@ -932,8 +1003,8 @@ private fun AladinMeteogramCanvas(
           if (pt.snowCm >= 0.05) {
             val hasCoincidentRain = toggles.showRain && pt.rainMm >= 0.05
             val barW =
-              if (hasCoincidentRain) (slotWidth * 0.45f).coerceAtLeast(2.2.dp.toPx())
-              else (slotWidth * 0.80f).coerceAtLeast(2.8.dp.toPx())
+              if (hasCoincidentRain) (slotWidth * 0.50f).coerceAtLeast(2.6.dp.toPx())
+              else (slotWidth * 0.94f).coerceAtLeast(3.5.dp.toPx())
             val centerX = chartLeft + idx * stepX
             val leftX =
               if (hasCoincidentRain) centerX.coerceIn(chartLeft, (chartRight - barW).coerceAtLeast(chartLeft))
@@ -950,58 +1021,37 @@ private fun AladinMeteogramCanvas(
                 ),
               topLeft = Offset(leftX, barTop),
               size = Size(barW, barH),
-              cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+              cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
             )
             drawRoundRect(
               color = Color.White,
               topLeft = Offset(leftX, barTop),
               size = Size(barW, barH),
-              cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-              style = Stroke(width = 0.9.dp.toPx()),
+              cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
+              style = Stroke(width = 1.1.dp.toPx()),
             )
           }
-        }
-
-        if (peakSnowIdx >= 0 && peakSnowVal >= 0.2) {
-          val label = String.format(Locale.US, "%.1fcm", peakSnowVal)
-          val textLayout =
-            textMeasurer.measure(
-              text = label,
-              style =
-                TextStyle(
-                  fontFamily = JetBrainsMonoFamily,
-                  fontSize = 8.5.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = Color(0xFF0F172A),
-                ),
-            )
-          val peakY = precipToY(peakSnowVal).coerceAtMost(chartBottom - minBarHeightPx)
-          val badgeW = textLayout.size.width + 6.dp.toPx()
-          val badgeH = textLayout.size.height + 2.dp.toPx()
-          val badgeX =
-            (chartLeft + peakSnowIdx * stepX - badgeW / 2f)
-              .coerceIn(chartLeft + 2.dp.toPx(), (chartRight - badgeW - 2.dp.toPx()).coerceAtLeast(chartLeft))
-          val badgeY = (peakY - badgeH - 3.dp.toPx()).coerceAtLeast(chartTop)
-          drawRoundRect(
-            color = Color.White.copy(alpha = 0.92f),
-            topLeft = Offset(badgeX, badgeY),
-            size = Size(badgeW, badgeH),
-            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-          )
-          drawText(textLayout, topLeft = Offset(badgeX + 3.dp.toPx(), badgeY + 1.dp.toPx()))
         }
       }
 
       // 3. Atmospheric Pressure curve (dashed violet)
-      if (toggles.showPressure) {
-        val minP = points.minOf { it.pressureHpa } - 2.0
-        val maxP = (points.maxOf { it.pressureHpa } + 2.0).coerceAtLeast(minP + 6.0)
+      val pressureCoords =
+        if (toggles.showPressure) {
+          val minP = points.minOf { it.pressureHpa } - 2.0
+          val maxP = (points.maxOf { it.pressureHpa } + 2.0).coerceAtLeast(minP + 6.0)
+          points.mapIndexed { idx, pt ->
+            val x = chartLeft + idx * stepX
+            val norm = ((pt.pressureHpa - minP) / (maxP - minP)).toFloat()
+            val y = chartBottom - chartHeight * 0.1f - norm * (chartHeight * 0.75f)
+            Offset(x, y)
+          }
+        } else {
+          emptyList()
+        }
+      if (pressureCoords.isNotEmpty()) {
         val pPath = Path()
-        points.forEachIndexed { idx, pt ->
-          val x = chartLeft + idx * stepX
-          val norm = ((pt.pressureHpa - minP) / (maxP - minP)).toFloat()
-          val y = chartBottom - chartHeight * 0.1f - norm * (chartHeight * 0.75f)
-          if (idx == 0) pPath.moveTo(x, y) else pPath.lineTo(x, y)
+        pressureCoords.forEachIndexed { idx, pt ->
+          if (idx == 0) pPath.moveTo(pt.x, pt.y) else pPath.lineTo(pt.x, pt.y)
         }
         drawPath(
           path = pPath,
@@ -1015,17 +1065,17 @@ private fun AladinMeteogramCanvas(
       }
 
       // 4. Bold Temperature smooth line mapped accurately onto degree gridlines
+      val tempCoords =
+        points.mapIndexed { idx, pt ->
+          Offset(chartLeft + idx * stepX, tempToY(pt.temperatureC))
+        }
       if (toggles.showTemperature) {
         val tPath = Path()
-        val coords =
-          points.mapIndexed { idx, pt ->
-            Offset(chartLeft + idx * stepX, tempToY(pt.temperatureC))
-          }
-        coords.forEachIndexed { idx, pt ->
+        tempCoords.forEachIndexed { idx, pt ->
           if (idx == 0) {
             tPath.moveTo(pt.x, pt.y)
           } else {
-            val prev = coords[idx - 1]
+            val prev = tempCoords[idx - 1]
             val midX = (prev.x + pt.x) / 2f
             tPath.cubicTo(midX, prev.y, midX, pt.y, pt.x, pt.y)
           }
@@ -1050,6 +1100,187 @@ private fun AladinMeteogramCanvas(
           style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
       }
+
+      // 5. Full-height Current Time vertical line + non-overlapping current temperature pill
+      if (currentTimeSample != null) {
+        val nowX = (chartLeft + currentTimeSample.exactIndex * stepX).coerceIn(chartLeft, chartRight)
+        val nowLineColor = Color(0xFFFEF08A)
+
+        // Contrast dark casing behind vertical line
+        drawLine(
+          color = Color.Black.copy(alpha = 0.68f),
+          start = Offset(nowX, chartTop),
+          end = Offset(nowX, chartBottom),
+          strokeWidth = 3.2.dp.toPx(),
+        )
+        // Full-height current-time line
+        drawLine(
+          color = nowLineColor.copy(alpha = 0.94f),
+          start = Offset(nowX, chartTop),
+          end = Offset(nowX, chartBottom),
+          strokeWidth = 1.5.dp.toPx(),
+        )
+
+        if (toggles.showTemperature) {
+          val i0 = floor(currentTimeSample.exactIndex).toInt().coerceIn(0, n - 1)
+          val i1 = ceil(currentTimeSample.exactIndex).toInt().coerceIn(0, n - 1)
+          val curveY =
+            if (i0 == i1) tempCoords[i0].y
+            else evaluateHermiteCubicY(tempCoords[i0], tempCoords[i1], nowX)
+
+          val dotColor =
+            when {
+              currentTimeSample.temperatureC < 0.0 -> weatherPalette.tempColdBottom
+              currentTimeSample.temperatureC >= 30.0 -> weatherPalette.tempHot
+              else -> weatherPalette.tempWarm
+            }
+
+          // Ringed anchor dot strictly on the curve
+          drawCircle(
+            color = dotColor.copy(alpha = 0.30f),
+            radius = 7.dp.toPx(),
+            center = Offset(nowX, curveY),
+          )
+          drawCircle(
+            color = Color(0xFF060B14),
+            radius = 4.6.dp.toPx(),
+            center = Offset(nowX, curveY),
+          )
+          drawCircle(
+            color = dotColor,
+            radius = 3.2.dp.toPx(),
+            center = Offset(nowX, curveY),
+          )
+          drawCircle(
+            color = Color.White,
+            radius = 1.2.dp.toPx(),
+            center = Offset(nowX, curveY),
+          )
+
+          // Current temperature callout pill placed beside the line and strictly clear of all curves
+          val tempLabel = formatCurrentTemperatureLabel(currentTimeSample.temperatureC)
+          val tempLayout =
+            textMeasurer.measure(
+              text = tempLabel,
+              style =
+                TextStyle(
+                  fontFamily = JetBrainsMonoFamily,
+                  fontSize = 9.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = dotColor,
+                ),
+            )
+          val pillPadH = 4.5.dp.toPx()
+          val pillPadV = 2.dp.toPx()
+          val pillW = tempLayout.size.width + pillPadH * 2f
+          val pillH = tempLayout.size.height + pillPadV * 2f
+          val edgeMargin = 2.dp.toPx()
+          val gapFromLine = 6.dp.toPx()
+          val minYBound = chartTop + edgeMargin
+          val maxYBound = (chartBottom - pillH - edgeMargin).coerceAtLeast(minYBound)
+          val minXBound = chartLeft + edgeMargin
+          val maxXBound = (chartRight - pillW - edgeMargin).coerceAtLeast(minXBound)
+
+          val candidateXs = buildList {
+            val rightX = nowX + gapFromLine
+            if (rightX <= maxXBound) add(rightX)
+            val leftX = nowX - gapFromLine - pillW
+            if (leftX >= minXBound) add(leftX)
+            if (isEmpty()) add(rightX.coerceIn(minXBound, maxXBound))
+          }
+
+          val minCurveClearancePx = 7.dp.toPx()
+          val xPadPx = 4.dp.toPx()
+
+          fun curveClearanceForRect(rx: Float, ry: Float): Float {
+            var minDist = Float.MAX_VALUE
+            val checkCurve: (List<Offset>) -> Unit = { coordsList ->
+              for (idx in coordsList.indices) {
+                val p = coordsList[idx]
+                if (p.x in (rx - xPadPx)..(rx + pillW + xPadPx)) {
+                  val dist =
+                    when {
+                      p.y < ry -> ry - p.y
+                      p.y > ry + pillH -> p.y - (ry + pillH)
+                      else -> -minOf(p.y - ry, ry + pillH - p.y)
+                    }
+                  if (dist < minDist) minDist = dist
+                }
+                if (idx + 1 < coordsList.size) {
+                  val pNext = coordsList[idx + 1]
+                  val midX = (p.x + pNext.x) * 0.5f
+                  val midY = (p.y + pNext.y) * 0.5f
+                  if (midX in (rx - xPadPx)..(rx + pillW + xPadPx)) {
+                    val dist =
+                      when {
+                        midY < ry -> ry - midY
+                        midY > ry + pillH -> midY - (ry + pillH)
+                        else -> -minOf(midY - ry, ry + pillH - midY)
+                      }
+                    if (dist < minDist) minDist = dist
+                  }
+                }
+              }
+            }
+            checkCurve(tempCoords)
+            if (pressureCoords.isNotEmpty()) checkCurve(pressureCoords)
+            return minDist
+          }
+
+          fun overlapsTopRightLegend(rx: Float, ry: Float): Boolean =
+            (rx + pillW > chartRight - 135.dp.toPx()) && (ry < chartTop + 22.dp.toPx())
+
+          val candidateYs =
+            listOf(
+              curveY - pillH - 9.dp.toPx(),
+              curveY + 9.dp.toPx(),
+              curveY - pillH - 18.dp.toPx(),
+              curveY + 18.dp.toPx(),
+              curveY - pillH - 28.dp.toPx(),
+              curveY + 28.dp.toPx(),
+              minYBound,
+              maxYBound,
+            ).map { it.coerceIn(minYBound, maxYBound) }.distinct()
+
+          data class PillCandidate(val x: Float, val y: Float, val clearance: Float, val distFromCurveY: Float)
+
+          val allCandidates =
+            candidateXs.flatMap { cx ->
+              candidateYs.map { cy ->
+                val rawClearance = curveClearanceForRect(cx, cy)
+                val adjustedClearance = if (overlapsTopRightLegend(cx, cy)) -100f else rawClearance
+                PillCandidate(
+                  x = cx,
+                  y = cy,
+                  clearance = adjustedClearance,
+                  distFromCurveY = abs((cy + pillH * 0.5f) - curveY),
+                )
+              }
+            }
+
+          val bestPill =
+            allCandidates
+              .filter { it.clearance >= minCurveClearancePx }
+              .minByOrNull { it.distFromCurveY }
+              ?: allCandidates.maxByOrNull { it.clearance }
+              ?: PillCandidate(candidateXs.first(), minYBound, 0f, 0f)
+
+          drawRoundRect(
+            color = Color(0xFF060D1A).copy(alpha = 0.94f),
+            topLeft = Offset(bestPill.x, bestPill.y),
+            size = Size(pillW, pillH),
+            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+          )
+          drawRoundRect(
+            color = dotColor.copy(alpha = 0.88f),
+            topLeft = Offset(bestPill.x, bestPill.y),
+            size = Size(pillW, pillH),
+            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+            style = Stroke(width = 1.1.dp.toPx()),
+          )
+          drawText(tempLayout, topLeft = Offset(bestPill.x + pillPadH, bestPill.y + pillPadV))
+        }
+      }
     }
 
     // Compact legend pill tucked cleanly in top-right corner inside the plot area
@@ -1058,7 +1289,7 @@ private fun AladinMeteogramCanvas(
         toggles = toggles,
         modifier =
           Modifier.align(Alignment.TopEnd)
-            .padding(top = 4.dp, end = if (showPrecipAxis) 35.dp else 4.dp)
+            .padding(top = 4.dp, end = 4.dp)
             .clip(RoundedCornerShape(5.dp))
             .background(weatherPalette.chartBackground.copy(alpha = 0.82f))
             .padding(horizontal = 5.dp, vertical = 2.dp),

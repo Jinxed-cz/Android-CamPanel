@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">CamPanel</string>
+    <string name="widget_radio_label">CamPanel – Online rádio</string>
+    <string name="widget_radio_description">Ovládání online rádia a výběr stanice z plochy</string>
+    <string name="widget_intercom_label">CamPanel – Interkom</string>
+    <string name="widget_intercom_description">Kontakty interkomu, rychlé volání, režim Nerušit a Tichý režim</string>
 </resources>

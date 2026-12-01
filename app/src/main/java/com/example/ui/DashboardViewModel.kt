@@ -2,18 +2,21 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AmbientLightMonitor
 import com.example.data.BatteryMonitor
 import com.example.data.CameraRecordingCoordinator
 import com.example.data.Go2RtcClient
+import com.example.data.IntercomEngine
 import com.example.data.TuyaAuthMode
 import com.example.data.TuyaRegion
 import com.example.data.NetworkCameraDiscoveryManager
 import com.example.data.RadioDirectoryClient
 import com.example.data.RadioPlayerController
 import com.example.data.SettingsRepository
+import com.example.data.WeatherRadarClient
 import com.example.data.WeatherRepository
 import com.example.model.ActiveRadioStation
 import com.example.model.AladinForecastData
@@ -22,11 +25,21 @@ import com.example.model.AppearanceSettings
 import com.example.model.BatteryRuntimeStatus
 import com.example.model.CameraRecordingRuntimeStatus
 import com.example.model.CameraSlot
+import com.example.model.DiscoveredIntercomPeer
 import com.example.model.DiscoveredNetworkCamera
 import com.example.model.DisplayBrightnessMath
 import com.example.model.DisplayRuntimeStatus
 import com.example.model.DisplaySettings
 import com.example.model.FavoriteRadioStation
+import com.example.model.FullscreenPreviewDurationMath
+import com.example.model.IntercomCallState
+import com.example.model.IntercomContact
+import com.example.model.IntercomContactListMath
+import com.example.model.IntercomDndMath
+import com.example.model.IntercomPairingCrypto
+import com.example.model.IntercomPeerLiveStatus
+import com.example.model.IntercomRingtonePreset
+import com.example.model.IntercomSettings
 import com.example.model.NvrProtocolPreset
 import com.example.model.RadioDirectoryStation
 import com.example.model.RadioStation
@@ -38,11 +51,17 @@ import com.example.model.RecordingStorageStats
 import com.example.model.WeatherLocation
 import com.example.model.WeatherMetricToggle
 import com.example.model.WeatherProvider
+import com.example.model.WeatherRadarData
+import com.example.model.WeatherRadarUiState
 import com.example.model.WeatherUiState
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -51,11 +70,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -68,19 +89,54 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   private val settingsRepo = SettingsRepository(application)
   private val weatherRepo = WeatherRepository()
+  private val weatherRadarClient = WeatherRadarClient()
   private val cameraDiscoveryManager = NetworkCameraDiscoveryManager(application)
   private val go2RtcClient = Go2RtcClient()
   private val radioDirectoryClient = RadioDirectoryClient()
-  private val radioController = RadioPlayerController(application)
+  private val radioController = RadioPlayerController.getInstance(application)
   private val ambientLightMonitor = AmbientLightMonitor(application)
   private val batteryMonitor = BatteryMonitor(application)
   private val recordingCoordinator = CameraRecordingCoordinator.getInstance(application)
+
+  @Volatile
+  private var resumeRadioAfterIntercomCall = false
+
+  private val intercomEngine =
+    IntercomEngine.getInstance(application).apply {
+      attachCallbacks(
+        onSaveContacts = { updatedContacts ->
+          val current = intercomSettings.value
+          settingsRepo.saveIntercomSettings(current.copy(contacts = updatedContacts))
+        },
+        onCallTransitionActive = { active ->
+          viewModelScope.launch(Dispatchers.Main) {
+            if (active) {
+              val rs = radioController.state.value
+              if (rs.isPlaying || rs.isBuffering) {
+                resumeRadioAfterIntercomCall = true
+                radioController.stopPlayback()
+              }
+            } else if (resumeRadioAfterIntercomCall) {
+              resumeRadioAfterIntercomCall = false
+              if (!radioController.state.value.isPlaying) {
+                radioController.togglePlayStop()
+              }
+            }
+          }
+        },
+      )
+    }
 
   val radioState: StateFlow<RadioUiState> = radioController.state
   val batteryStatus: StateFlow<BatteryRuntimeStatus> = batteryMonitor.status
   val recordingStatuses: StateFlow<Map<Int, CameraRecordingRuntimeStatus>> = recordingCoordinator.statuses
   val recordedSegments: StateFlow<List<RecordedSegmentInfo>> = recordingCoordinator.segments
   val recordingStorageStats: StateFlow<RecordingStorageStats> = recordingCoordinator.storageStats
+  val intercomCallState: StateFlow<IntercomCallState> = intercomEngine.callState
+  val discoveredIntercomPeers: StateFlow<List<DiscoveredIntercomPeer>> = intercomEngine.discoveredPeers
+  val intercomPeerStatuses: StateFlow<Map<String, IntercomPeerLiveStatus>> = intercomEngine.peerStatuses
+  val isScanningIntercom: StateFlow<Boolean> = intercomEngine.isScanning
+  val intercomStatusBanner: StateFlow<String?> = intercomEngine.statusBanner
 
   private val czechLocale = Locale.forLanguageTag("cs-CZ")
   private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", czechLocale)
@@ -115,6 +171,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       initialValue = 4,
     )
 
+  val cameraFullscreenDurationSec: StateFlow<Int> =
+    settingsRepo.cameraFullscreenDurationSecFlow.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.Eagerly,
+      initialValue = FullscreenPreviewDurationMath.DEFAULT_FULLSCREEN_SECONDS,
+    )
+
   val weatherLocation: StateFlow<WeatherLocation> =
     settingsRepo.weatherLocationFlow.stateIn(
       scope = viewModelScope,
@@ -141,6 +204,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       scope = viewModelScope,
       started = SharingStarted.Eagerly,
       initialValue = emptyList(),
+    )
+
+  val radioAutoPlayOnLaunch: StateFlow<Boolean> =
+    settingsRepo.radioAutoPlayOnLaunchFlow.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.Eagerly,
+      initialValue = false,
     )
 
   val availableRadioStations: StateFlow<List<ActiveRadioStation>> =
@@ -175,6 +245,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       started = SharingStarted.Eagerly,
       initialValue = RecordingStorageSettings(),
     )
+
+  val intercomSettings: StateFlow<IntercomSettings> =
+    settingsRepo.intercomSettingsFlow.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.Eagerly,
+      initialValue = IntercomSettings(),
+    )
+
+  private val _nowEpochMs = MutableStateFlow(System.currentTimeMillis())
+  val nowEpochMs: StateFlow<Long> = _nowEpochMs.asStateFlow()
 
   private val _nightPreviewActive = MutableStateFlow(false)
   private val _currentHourMinute =
@@ -216,6 +296,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   private val _weatherState = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
   val weatherState: StateFlow<WeatherUiState> = _weatherState.asStateFlow()
+
+  private val _weatherRadarState = MutableStateFlow<WeatherRadarUiState>(WeatherRadarUiState.Loading)
+  val weatherRadarState: StateFlow<WeatherRadarUiState> = _weatherRadarState.asStateFlow()
 
   // Fullscreen camera state (10-second auto-return)
   private val _fullscreenSlot = MutableStateFlow<Int?>(null)
@@ -267,21 +350,70 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var fullscreenTimerJob: Job? = null
   private var settingsInactivityJob: Job? = null
   private var cachedForecast: AladinForecastData? = null
+  private var cachedRadarData: WeatherRadarData? = null
+  private var hasHandledInitialRadioAutoStart = false
 
   init {
     startClockTicker()
     observeLocationAndAutoRefreshWeather()
+    observeRadarAutoRefresh()
     observeSavedRadioStation()
     observeCameraRecordingConfig()
+    observeIntercomConfig()
+  }
+
+  private fun observeIntercomConfig() {
+    viewModelScope.launch {
+      settingsRepo.ensureIntercomDeviceIdentity(Build.MODEL ?: "Panel")
+      combine(
+        appearanceSettings.map { it.showIntercom },
+        intercomSettings,
+        appLanguage,
+      ) { enabled, icSettings, lang ->
+        Triple(enabled, icSettings, lang)
+      }.distinctUntilChanged().collect { (enabled, icSettings, lang) ->
+        intercomEngine.updateConfiguration(
+          enabled = enabled,
+          intercomSettings = icSettings,
+          appLanguage = lang,
+        )
+        com.example.widget.IntercomWidgetProvider.pushStateSnapshot(
+          context = getApplication(),
+          settings = icSettings,
+          peerStatuses = intercomPeerStatuses.value,
+          language = lang,
+        )
+      }
+    }
+    viewModelScope.launch {
+      combine(
+        intercomSettings,
+        intercomPeerStatuses,
+        appLanguage,
+      ) { icSettings, peerMap, lang ->
+        Triple(icSettings, peerMap, lang)
+      }.distinctUntilChanged().collect { (icSettings, peerMap, lang) ->
+        com.example.widget.IntercomWidgetProvider.pushStateSnapshot(
+          context = getApplication(),
+          settings = icSettings,
+          peerStatuses = peerMap,
+          language = lang,
+        )
+      }
+    }
   }
 
   private fun observeCameraRecordingConfig() {
     viewModelScope.launch {
-      combine(settingsRepo.camerasFlow, settingsRepo.recordingStorageSettingsFlow) { slots, storage ->
-        slots to storage
+      combine(
+        settingsRepo.camerasFlow,
+        settingsRepo.recordingStorageSettingsFlow,
+        settingsRepo.cameraDisplayCountFlow,
+      ) { slots, storage, displayCount ->
+        Triple(slots, storage, displayCount)
       }
         .distinctUntilChanged()
-        .collect { (slots, storage) ->
+        .collect { (slots, storage, _) ->
           recordingCoordinator.syncConfiguration(slots, storage)
         }
     }
@@ -289,6 +421,28 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   private fun observeSavedRadioStation() {
     viewModelScope.launch {
+      val (initialId, initialFavs, autoPlay, showRadio) =
+        combine(
+          settingsRepo.selectedRadioIdFlow,
+          settingsRepo.favoriteRadiosFlow,
+          settingsRepo.radioAutoPlayOnLaunchFlow,
+          settingsRepo.appearanceSettingsFlow.map { it.showOnlineRadio },
+        ) { selectedId, favs, autoPlayOnLaunch, showOnlineRadio ->
+          InitialRadioLaunchConfig(selectedId, favs, autoPlayOnLaunch, showOnlineRadio)
+        }.first()
+
+      val initialActive = ActiveRadioStation.resolveSavedStation(initialId, initialFavs)
+      radioController.setSelectedActiveStation(
+        station = initialActive,
+        preset = RadioStation.fromId(initialActive.id),
+      )
+      if (!hasHandledInitialRadioAutoStart) {
+        hasHandledInitialRadioAutoStart = true
+        if (ActiveRadioStation.shouldAutoPlayOnLaunch(autoPlay, showRadio)) {
+          radioController.startPlaybackIfNotPlaying()
+        }
+      }
+
       combine(settingsRepo.selectedRadioIdFlow, availableRadioStations) { selectedId, allStations ->
         allStations.firstOrNull { it.id == selectedId }
           ?: ActiveRadioStation.fromPreset(RadioStation.fromId(selectedId))
@@ -301,6 +455,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  private data class InitialRadioLaunchConfig(
+    val selectedId: String,
+    val favorites: List<FavoriteRadioStation>,
+    val autoPlayOnLaunch: Boolean,
+    val showOnlineRadio: Boolean,
+  )
+
   private fun formatDateNow(language: AppLanguage = appLanguage.value): String {
     val locale = if (language == AppLanguage.EN) Locale.ENGLISH else czechLocale
     val fmt = if (language == AppLanguage.EN) englishDateFormatter else czechDateFormatter
@@ -311,6 +472,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       while (isActive) {
         val now = LocalDateTime.now()
+        val epochMs = System.currentTimeMillis()
+        _nowEpochMs.value = epochMs
+        val currentIntercom = intercomSettings.value
+        if (currentIntercom.dndUntilEpochMs > 0L && epochMs >= currentIntercom.dndUntilEpochMs) {
+          settingsRepo.saveIntercomSettings(currentIntercom.copy(dndUntilEpochMs = 0L))
+        }
         val lang = appLanguage.value
         val locale = if (lang == AppLanguage.EN) Locale.ENGLISH else czechLocale
         val fmt = if (lang == AppLanguage.EN) englishDateFormatter else czechDateFormatter
@@ -374,20 +541,78 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       }
   }
 
-  // --- Fullscreen Camera (10s auto return) ---
+  private fun observeRadarAutoRefresh() {
+    viewModelScope.launch {
+      combine(
+        settingsRepo.weatherLocationFlow.map { it.latitude to it.longitude },
+        settingsRepo.appearanceSettingsFlow.map { it.showWeatherRadar },
+      ) { coords, radarEnabled -> coords to radarEnabled }
+        .distinctUntilChanged()
+        .collectLatest { (_, radarEnabled) ->
+          if (radarEnabled) {
+            fetchWeatherRadarNow()
+          }
+        }
+    }
+    viewModelScope.launch {
+      while (isActive) {
+        delay(WEATHER_REFRESH_INTERVAL_MS) // 10 minutes
+        if (appearanceSettings.value.showWeatherRadar) {
+          fetchWeatherRadarNow()
+        }
+      }
+    }
+  }
+
+  fun refreshWeatherRadar() {
+    viewModelScope.launch { fetchWeatherRadarNow() }
+  }
+
+  private suspend fun fetchWeatherRadarNow() {
+    val previous = cachedRadarData
+    if (previous != null) {
+      _weatherRadarState.value = WeatherRadarUiState.Ready(previous, isRefreshing = true)
+    } else {
+      _weatherRadarState.value = WeatherRadarUiState.Loading
+    }
+
+    runCatching { weatherRadarClient.fetchLatestRadar() }
+      .onSuccess { data ->
+        cachedRadarData = data
+        _weatherRadarState.value = WeatherRadarUiState.Ready(data, isRefreshing = false)
+      }
+      .onFailure { err ->
+        val lang = appLanguage.value
+        val fallbackMsg =
+          if (lang == AppLanguage.EN) "Radar unavailable" else "Radar není dostupný"
+        _weatherRadarState.value =
+          WeatherRadarUiState.Error(
+            message = err.localizedMessage ?: fallbackMsg,
+            cachedData = cachedRadarData,
+          )
+      }
+  }
+
+  // --- Fullscreen Camera (configurable 10s..10min or infinite manual close) ---
 
   fun openCameraFullscreen(slotIndex: Int) {
     _fullscreenSlot.value = slotIndex
     fullscreenTimerJob?.cancel()
-    fullscreenTimerJob =
-      viewModelScope.launch {
-        for (sec in CAMERA_FULLSCREEN_DURATION_SEC downTo 1) {
-          _fullscreenRemainingSec.value = sec
-          delay(1000L)
+    val durationSec =
+      FullscreenPreviewDurationMath.normalizeDurationSeconds(cameraFullscreenDurationSec.value)
+    if (FullscreenPreviewDurationMath.isInfinite(durationSec)) {
+      _fullscreenRemainingSec.value = FullscreenPreviewDurationMath.FULLSCREEN_INFINITE_SECONDS
+    } else {
+      fullscreenTimerJob =
+        viewModelScope.launch {
+          for (sec in durationSec downTo 1) {
+            _fullscreenRemainingSec.value = sec
+            delay(1000L)
+          }
+          _fullscreenSlot.value = null
+          _fullscreenRemainingSec.value = 0
         }
-        _fullscreenSlot.value = null
-        _fullscreenRemainingSec.value = 0
-      }
+    }
   }
 
   fun closeCameraFullscreen() {
@@ -531,6 +756,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   fun stopLightMonitoring() {
     ambientLightMonitor.stop()
     batteryMonitor.stop()
+    persistSelectedRadioStationNow()
   }
 
   fun updateDisplaySettings(transform: (DisplaySettings) -> DisplaySettings) {
@@ -558,6 +784,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch { settingsRepo.saveCameraDisplayCount(normalized) }
   }
 
+  fun setCameraFullscreenDurationSec(seconds: Int) {
+    resetSettingsInactivityTimer()
+    val normalized = FullscreenPreviewDurationMath.normalizeDurationSeconds(seconds)
+    viewModelScope.launch { settingsRepo.saveCameraFullscreenDurationSec(normalized) }
+  }
+
   fun scanOnvifCameras() {
     resetSettingsInactivityTimer()
     if (_isScanningOnvif.value) return
@@ -565,8 +797,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       _isScanningOnvif.value = true
       _onvifStatusMessage.value =
-        if (isEn) "Scanning LAN (ONVIF, EseeCloud, XMEye, Dahua, RTSP, HTTP)..."
-        else "Prohledávám síť (ONVIF, EseeCloud, XMEye, Dahua, RTSP, HTTP)..."
+        if (isEn) "Scanning LAN (Tapo, ONVIF, EseeCloud, XMEye, Dahua, RTSP, HTTP, RTMP)..."
+        else "Prohledávám síť (Tapo, ONVIF, EseeCloud, XMEye, Dahua, RTSP, HTTP, RTMP)..."
       val found = cameraDiscoveryManager.discoverAllCameras()
       _discoveredCameras.value = found
       _onvifStatusMessage.value =
@@ -1075,6 +1307,23 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  fun setRadioAutoPlayOnLaunch(enabled: Boolean) {
+    resetSettingsInactivityTimer()
+    viewModelScope.launch {
+      settingsRepo.saveRadioAutoPlayOnLaunch(enabled)
+    }
+  }
+
+  fun persistSelectedRadioStationNow() {
+    val activeId = radioController.state.value.activeStation.id
+    if (activeId.isBlank()) return
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+      withContext(NonCancellable) {
+        runCatching { settingsRepo.saveSelectedRadioId(activeId) }
+      }
+    }
+  }
+
   fun toggleRadioPlayStop() {
     radioController.togglePlayStop()
   }
@@ -1087,12 +1336,190 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     radioController.decreaseVolume()
   }
 
+  // --- Video & Audio LAN Intercom Controls ---
+
+  fun saveIntercomDeviceName(rawName: String) {
+    resetSettingsInactivityTimer()
+    val cleanName = IntercomPairingCrypto.sanitizeDeviceName(rawName, Build.MODEL ?: "Panel")
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(intercomSettings.value.copy(deviceName = cleanName))
+    }
+  }
+
+  fun saveIntercomPairingPassword(rawPassword: String) {
+    resetSettingsInactivityTimer()
+    val hash = IntercomPairingCrypto.hashPassword(rawPassword)
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(intercomSettings.value.copy(pairingPasswordHash = hash))
+    }
+  }
+
+  fun scanIntercomNetwork() {
+    resetSettingsInactivityTimer()
+    intercomEngine.scanNetworkNow()
+  }
+
+  fun pairWithIntercomPeer(
+    peer: DiscoveredIntercomPeer,
+    passwordPlaintext: String,
+    onCompleted: (Boolean, String) -> Unit,
+  ) {
+    resetSettingsInactivityTimer()
+    viewModelScope.launch {
+      val result = intercomEngine.pairWithPeer(peer, passwordPlaintext)
+      result
+        .onSuccess { contact ->
+          val msg =
+            if (appLanguage.value == AppLanguage.EN) "${contact.name} paired"
+            else "Spárováno s ${contact.name}"
+          onCompleted(true, msg)
+        }
+        .onFailure { err ->
+          onCompleted(
+            false,
+            err.localizedMessage
+              ?: if (appLanguage.value == AppLanguage.EN) "Pairing failed" else "Párování se nezdařilo",
+          )
+        }
+      resetSettingsInactivityTimer()
+    }
+  }
+
+  fun reorderIntercomContact(deviceId: String, delta: Int) {
+    resetSettingsInactivityTimer()
+    val current = intercomSettings.value
+    val reordered = IntercomContactListMath.reorderContact(current.contacts, deviceId, delta)
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(current.copy(contacts = reordered))
+    }
+  }
+
+  fun removeIntercomContact(deviceId: String) {
+    resetSettingsInactivityTimer()
+    val current = intercomSettings.value
+    val updated = IntercomContactListMath.removeContact(current.contacts, deviceId)
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(current.copy(contacts = updated))
+    }
+  }
+
+  fun updateIntercomDndDuration(durationMinutes: Int) {
+    resetSettingsInactivityTimer()
+    val normalized = IntercomDndMath.normalizeDurationMinutes(durationMinutes)
+    val current = intercomSettings.value
+    val updatedUntil =
+      if (current.isDndActive()) IntercomDndMath.computeDndUntilMs(normalized)
+      else current.dndUntilEpochMs
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(
+        current.copy(dndDurationMinutes = normalized, dndUntilEpochMs = updatedUntil)
+      )
+    }
+  }
+
+  fun toggleIntercomDnd() {
+    val current = intercomSettings.value
+    val now = System.currentTimeMillis()
+    val nextUntil =
+      if (IntercomDndMath.isDndActive(current.dndUntilEpochMs, now)) 0L
+      else IntercomDndMath.computeDndUntilMs(current.dndDurationMinutes, now)
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(current.copy(dndUntilEpochMs = nextUntil))
+    }
+  }
+
+  fun toggleIntercomSilentMode() {
+    val current = intercomSettings.value
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(current.copy(silentMode = !current.silentMode))
+    }
+  }
+
+  fun selectIntercomRingtone(preset: IntercomRingtonePreset) {
+    resetSettingsInactivityTimer()
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(intercomSettings.value.copy(ringtoneId = preset.id))
+    }
+  }
+
+  fun previewIntercomRingtone(preset: IntercomRingtonePreset, volumePercent: Int) {
+    resetSettingsInactivityTimer()
+    intercomEngine.previewRingtone(preset, volumePercent)
+  }
+
+  fun updateIntercomRingtoneVolume(volumePercent: Int) {
+    resetSettingsInactivityTimer()
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(
+        intercomSettings.value.copy(ringtoneVolumePercent = volumePercent.coerceIn(0, 100))
+      )
+    }
+  }
+
+  fun toggleIntercomAutoAnswer(enabled: Boolean) {
+    resetSettingsInactivityTimer()
+    viewModelScope.launch {
+      settingsRepo.saveIntercomSettings(intercomSettings.value.copy(autoAnswerEnabled = enabled))
+    }
+  }
+
+  fun callIntercomContact(contact: IntercomContact) {
+    intercomEngine.startOutgoingCall(contact)
+  }
+
+  fun inviteIntercomContact(contact: IntercomContact) {
+    intercomEngine.inviteContactToActiveCall(contact)
+  }
+
+  fun acceptIntercomCall() {
+    intercomEngine.acceptIncomingCall()
+  }
+
+  fun declineIntercomCall() {
+    intercomEngine.declineIncomingCall()
+  }
+
+  fun acceptIntercomJoinRequest() {
+    intercomEngine.acceptPendingJoinCall()
+  }
+
+  fun declineIntercomJoinRequest() {
+    intercomEngine.declinePendingJoinCall()
+  }
+
+  fun cancelOutgoingIntercomParticipant(deviceId: String) {
+    intercomEngine.cancelOutgoingParticipant(deviceId)
+  }
+
+  fun hangUpIntercomParticipant(deviceId: String) {
+    intercomEngine.hangUpParticipant(deviceId)
+  }
+
+  fun hangUpIntercomCall() {
+    intercomEngine.hangUpCall()
+  }
+
+  fun toggleIntercomMicMute() {
+    intercomEngine.toggleMicMute()
+  }
+
+  fun submitLocalIntercomVideoFrame(jpegBytes: ByteArray) {
+    intercomEngine.submitLocalVideoFrame(jpegBytes)
+  }
+
+  fun clearIntercomStatusBanner() {
+    intercomEngine.clearStatusBanner()
+  }
+
   override fun onCleared() {
+    persistSelectedRadioStationNow()
     super.onCleared()
     fullscreenTimerJob?.cancel()
     settingsInactivityJob?.cancel()
     ambientLightMonitor.stop()
     batteryMonitor.stop()
-    radioController.release()
+    if (!com.example.data.RadioPlaybackService.isServiceActive) {
+      radioController.stopPlayback()
+    }
   }
 }

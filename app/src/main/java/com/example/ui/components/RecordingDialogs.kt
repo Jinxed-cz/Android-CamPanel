@@ -16,7 +16,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -116,6 +119,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecordingArchiveDialog(
   cameras: List<CameraSlot>,
@@ -167,10 +171,10 @@ fun RecordingArchiveDialog(
   ) {
     Surface(
       modifier =
-        Modifier.fillMaxWidth(0.95f)
+        Modifier.fillMaxWidth(0.96f)
           .widthIn(max = 940.dp)
-          .fillMaxHeight(0.92f)
-          .heightIn(max = 600.dp)
+          .fillMaxHeight(0.94f)
+          .heightIn(max = 700.dp)
           .pointerInput(Unit) {
             awaitPointerEventScope {
               while (true) {
@@ -184,84 +188,85 @@ fun RecordingArchiveDialog(
       color = DashSurface,
       border = BorderStroke(1.dp, DashSurfaceBorder),
     ) {
-      Column(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        // Header
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+      BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isNarrow = maxWidth < 620.dp
+
+        Column(
+          modifier = Modifier.fillMaxSize().padding(if (isNarrow) 10.dp else 12.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          // Header
           Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = palette.accentBright)
-            Column {
-              Text(
-                text = tr(lang, "Místo ukládání záznamů", "Recording Storage Location"),
-                style = MaterialTheme.typography.titleMedium,
-                color = DashTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text =
-                  "${tr(lang, "Využito", "Used")}: ${RecordingRetentionPolicy.formatBytes(storageStats.usedByAppBytes)} · " +
-                    "${tr(lang, "Volné místo", "Free space")}: ${RecordingRetentionPolicy.formatBytes(storageStats.availableFreeBytes)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = DashTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = palette.accentBright)
+              Column {
+                Text(
+                  text = tr(lang, "Místo ukládání záznamů", "Recording Storage Location"),
+                  style = MaterialTheme.typography.titleMedium,
+                  color = DashTextPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text =
+                    "${tr(lang, "Využito", "Used")}: ${RecordingRetentionPolicy.formatBytes(storageStats.usedByAppBytes)} · " +
+                      "${tr(lang, "Volné místo", "Free space")}: ${RecordingRetentionPolicy.formatBytes(storageStats.availableFreeBytes)}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = DashTextSecondary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              IconButton(
+                onClick = {
+                  onUserActivity()
+                  onRefreshRecordings()
+                },
+                modifier = Modifier.size(48.dp),
+              ) {
+                Icon(
+                  Icons.Rounded.Refresh,
+                  contentDescription = tr(lang, "Obnovit seznam záznamů", "Refresh recordings"),
+                  tint = palette.accentBright,
+                )
+              }
+              Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                modifier = Modifier.height(48.dp).testTag("close_recording_archive_button"),
+              ) {
+                Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                if (!isNarrow) {
+                  Spacer(Modifier.width(6.dp))
+                  Text(tr(lang, "Zavřít", "Close"), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+              }
             }
           }
 
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-              onClick = {
-                onUserActivity()
-                onRefreshRecordings()
-              },
-              modifier = Modifier.size(48.dp),
+          @Composable
+          fun RenderStorageLocationPanel(modifier: Modifier) {
+            Column(
+              modifier =
+                modifier
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Icon(
-                Icons.Rounded.Refresh,
-                contentDescription = tr(lang, "Obnovit seznam záznamů", "Refresh recordings"),
-                tint = palette.accentBright,
-              )
-            }
-            Button(
-              onClick = onDismiss,
-              colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-              contentPadding = PaddingValues(horizontal = 14.dp),
-              modifier = Modifier.height(48.dp).testTag("close_recording_archive_button"),
-            ) {
-              Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text(tr(lang, "Zavřít", "Close"), color = Color.White, style = MaterialTheme.typography.labelMedium)
-            }
-          }
-        }
-
-        Row(
-          modifier = Modifier.weight(1f).fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          // Left Column: Compact Non-Scrolling 2-Option Storage Selector + Active Path
-          Column(
-            modifier =
-              Modifier.weight(0.85f)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
-                .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
             Row(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -382,26 +387,23 @@ fun RecordingArchiveDialog(
               )
             }
           }
+          }
 
-          // Right Column: Filter + List of Recorded MP4 Segments
-          Column(
-            modifier =
-              Modifier.weight(1.15f)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
-                .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
+          @Composable
+          fun RenderSegmentsListPanel(modifier: Modifier, useLazyList: Boolean) {
+            Column(
+              modifier =
+                modifier
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+              FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
               ) {
                 FilterChip(
                   selected = filterSlotIndex == -1,
@@ -432,170 +434,202 @@ fun RecordingArchiveDialog(
                       ),
                   )
                 }
-              }
 
-              if (filterSlotIndex in 0..3 && filteredSegments.any { !it.isCurrentlyRecording }) {
-                OutlinedButton(
-                  onClick = {
-                    onUserActivity()
-                    onClearCameraRecordings(filterSlotIndex)
-                  },
-                  contentPadding = PaddingValues(horizontal = 8.dp),
-                  modifier = Modifier.height(40.dp).testTag("clear_camera_recordings_button"),
-                ) {
-                  Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = OfflineRed, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(4.dp))
-                  Text(tr(lang, "Smazat vše", "Clear"), style = MaterialTheme.typography.labelSmall, color = OfflineRed)
-                }
-              }
-            }
-
-            if (filteredSegments.isEmpty()) {
-              Box(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.Center,
-              ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                  Icon(
-                    imageVector = Icons.Rounded.VideoLibrary,
-                    contentDescription = null,
-                    tint = DashTextMuted,
-                    modifier = Modifier.size(34.dp),
-                  )
-                  Spacer(Modifier.height(6.dp))
-                  Text(
-                    text = tr(lang, "Zatím nejsou uloženy žádné záznamy", "No recorded video segments yet"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = DashTextSecondary,
-                  )
-                  Text(
-                    text =
-                      tr(
-                        lang,
-                        "Zapněte nahrávání v úpravě konkrétní kamery",
-                        "Enable recording inside an individual camera's settings",
-                      ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DashTextMuted,
-                  )
-                }
-              }
-            } else {
-              LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                items(filteredSegments, key = { it.id }) { segment ->
-                  val camName =
-                    cameras.getOrNull(segment.slotIndex)?.name?.ifBlank { "K${segment.slotIndex + 1}" }
-                      ?: "K${segment.slotIndex + 1}"
-                  val isMotion = RecordingRetentionPolicy.isMotionEventFileName(segment.fileName)
-                  val dateText = formatSegmentTimestamp(segment.createdAtMs)
-                  Row(
-                    modifier =
-                      Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(DashSurface)
-                        .border(
-                          1.dp,
-                          if (segment.isCurrentlyRecording) OfflineRed.copy(alpha = 0.65f) else DashSurfaceBorder,
-                          RoundedCornerShape(8.dp),
-                        )
-                        .clickable(enabled = !segment.isCurrentlyRecording) {
-                          onUserActivity()
-                          activePlaybackSegment = segment
-                        }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                if (filterSlotIndex in 0..3 && filteredSegments.any { !it.isCurrentlyRecording }) {
+                  OutlinedButton(
+                    onClick = {
+                      onUserActivity()
+                      onClearCameraRecordings(filterSlotIndex)
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.height(40.dp).testTag("clear_camera_recordings_button"),
                   ) {
-                    Box(
-                      modifier =
-                        Modifier.clip(RoundedCornerShape(6.dp))
-                          .background(if (isMotion) TempAmber.copy(alpha = 0.2f) else palette.accent.copy(alpha = 0.22f))
-                          .padding(horizontal = 7.dp, vertical = 4.dp),
-                    ) {
-                      Text(
-                        text = "K${segment.slotIndex + 1}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isMotion) TempAmber else palette.accentBright,
-                        fontWeight = FontWeight.Bold,
-                      )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                      Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                      ) {
-                        Text(
-                          text = "$camName · $dateText",
-                          style = MaterialTheme.typography.bodyMedium,
-                          color = DashTextPrimary,
-                          fontWeight = FontWeight.SemiBold,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                          modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (segment.isCurrentlyRecording) {
-                          Text(
-                            text = "LIVE REC",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = OfflineRed,
-                            fontWeight = FontWeight.Bold,
-                          )
-                        }
-                      }
-                      Text(
-                        text =
-                          buildString {
-                            append(segment.qualityId.uppercase())
-                            append(" · ")
-                            append(
-                              if (isMotion) tr(lang, "Pohyb", "Motion")
-                              else tr(lang, "Kontinuální 15m", "Continuous 15m")
-                            )
-                            append(" · ")
-                            append(RecordingRetentionPolicy.formatBytes(segment.sizeBytes))
-                          },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DashTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                    }
-
-                    IconButton(
-                      onClick = {
-                        onUserActivity()
-                        activePlaybackSegment = segment
-                      },
-                      enabled = !segment.isCurrentlyRecording,
-                    ) {
-                      Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = tr(lang, "Přehrát záznam", "Play recording"),
-                        tint = if (segment.isCurrentlyRecording) DashTextMuted else LiveEmerald,
-                      )
-                    }
-
-                    IconButton(
-                      onClick = {
-                        onUserActivity()
-                        onDeleteSegment(segment)
-                      },
-                      enabled = !segment.isCurrentlyRecording,
-                    ) {
-                      Icon(
-                        imageVector = Icons.Rounded.Delete,
-                        contentDescription = tr(lang, "Smazat záznam", "Delete recording"),
-                        tint = if (segment.isCurrentlyRecording) DashTextMuted else OfflineRed,
-                      )
-                    }
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = OfflineRed, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(tr(lang, "Smazat vše", "Clear"), style = MaterialTheme.typography.labelSmall, color = OfflineRed)
                   }
                 }
               }
+
+              @Composable
+              fun RenderSegmentRow(segment: RecordedSegmentInfo) {
+                val camName =
+                  cameras.getOrNull(segment.slotIndex)?.name?.ifBlank { "K${segment.slotIndex + 1}" }
+                    ?: "K${segment.slotIndex + 1}"
+                val isMotion = RecordingRetentionPolicy.isMotionEventFileName(segment.fileName)
+                val dateText = formatSegmentTimestamp(segment.createdAtMs)
+                Row(
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .clip(RoundedCornerShape(8.dp))
+                      .background(DashSurface)
+                      .border(
+                        1.dp,
+                        if (segment.isCurrentlyRecording) OfflineRed.copy(alpha = 0.65f) else DashSurfaceBorder,
+                        RoundedCornerShape(8.dp),
+                      )
+                      .clickable(enabled = !segment.isCurrentlyRecording) {
+                        onUserActivity()
+                        activePlaybackSegment = segment
+                      }
+                      .padding(horizontal = 10.dp, vertical = 7.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Box(
+                    modifier =
+                      Modifier.clip(RoundedCornerShape(6.dp))
+                        .background(if (isMotion) TempAmber.copy(alpha = 0.2f) else palette.accent.copy(alpha = 0.22f))
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                  ) {
+                    Text(
+                      text = "K${segment.slotIndex + 1}",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = if (isMotion) TempAmber else palette.accentBright,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+
+                  Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Text(
+                        text = "$camName · $dateText",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DashTextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                      )
+                      if (segment.isCurrentlyRecording) {
+                        Text(
+                          text = "LIVE REC",
+                          style = MaterialTheme.typography.labelSmall,
+                          fontSize = 10.sp,
+                          color = OfflineRed,
+                          fontWeight = FontWeight.Bold,
+                        )
+                      }
+                    }
+                    Text(
+                      text =
+                        buildString {
+                          append(segment.qualityId.uppercase())
+                          append(" · ")
+                          append(
+                            if (isMotion) tr(lang, "Pohyb", "Motion")
+                            else tr(lang, "Kontinuální 15m", "Continuous 15m")
+                          )
+                          append(" · ")
+                          append(RecordingRetentionPolicy.formatBytes(segment.sizeBytes))
+                        },
+                      style = MaterialTheme.typography.labelSmall,
+                      color = DashTextSecondary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+
+                  IconButton(
+                    onClick = {
+                      onUserActivity()
+                      activePlaybackSegment = segment
+                    },
+                    enabled = !segment.isCurrentlyRecording,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.PlayArrow,
+                      contentDescription = tr(lang, "Přehrát záznam", "Play recording"),
+                      tint = if (segment.isCurrentlyRecording) DashTextMuted else LiveEmerald,
+                    )
+                  }
+
+                  IconButton(
+                    onClick = {
+                      onUserActivity()
+                      onDeleteSegment(segment)
+                    },
+                    enabled = !segment.isCurrentlyRecording,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Delete,
+                      contentDescription = tr(lang, "Smazat záznam", "Delete recording"),
+                      tint = if (segment.isCurrentlyRecording) DashTextMuted else OfflineRed,
+                    )
+                  }
+                }
+              }
+
+              if (filteredSegments.isEmpty()) {
+                Box(
+                  modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                      imageVector = Icons.Rounded.VideoLibrary,
+                      contentDescription = null,
+                      tint = DashTextMuted,
+                      modifier = Modifier.size(34.dp),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                      text = tr(lang, "Zatím nejsou uloženy žádné záznamy", "No recorded video segments yet"),
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = DashTextSecondary,
+                    )
+                    Text(
+                      text =
+                        tr(
+                          lang,
+                          "Zapněte nahrávání v úpravě konkrétní kamery",
+                          "Enable recording inside an individual camera's settings",
+                        ),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = DashTextMuted,
+                    )
+                  }
+                }
+              } else if (useLazyList) {
+                LazyColumn(
+                  modifier = Modifier.fillMaxWidth().weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  items(filteredSegments, key = { it.id }) { segment ->
+                    RenderSegmentRow(segment)
+                  }
+                }
+              } else {
+                Column(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  filteredSegments.forEach { segment ->
+                    RenderSegmentRow(segment)
+                  }
+                }
+              }
+            }
+          }
+
+          if (isNarrow) {
+            Column(
+              modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              RenderStorageLocationPanel(Modifier.fillMaxWidth())
+              RenderSegmentsListPanel(Modifier.fillMaxWidth(), useLazyList = false)
+            }
+          } else {
+            Row(
+              modifier = Modifier.weight(1f).fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              RenderStorageLocationPanel(Modifier.weight(0.85f).fillMaxHeight())
+              RenderSegmentsListPanel(Modifier.weight(1.15f).fillMaxHeight(), useLazyList = true)
             }
           }
         }
@@ -719,6 +753,7 @@ private fun formatSegmentTimestamp(epochMs: Long): String {
   }.getOrDefault("")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CameraRecordingSubmenuDialog(
   slotIndex: Int,
@@ -761,10 +796,10 @@ fun CameraRecordingSubmenuDialog(
   ) {
     Surface(
       modifier =
-        Modifier.fillMaxWidth(0.92f)
-          .widthIn(max = 880.dp)
-          .fillMaxHeight(0.88f)
-          .heightIn(max = 560.dp)
+        Modifier.fillMaxWidth(0.95f)
+          .widthIn(max = 900.dp)
+          .fillMaxHeight(0.92f)
+          .heightIn(max = 680.dp)
           .pointerInput(Unit) {
             awaitPointerEventScope {
               while (true) {
@@ -778,68 +813,70 @@ fun CameraRecordingSubmenuDialog(
       color = DashSurface,
       border = BorderStroke(1.dp, DashSurfaceBorder),
     ) {
-      Column(
-        modifier = Modifier.fillMaxSize().padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        // Submenu Header
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+      BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isNarrow = maxWidth < 620.dp
+
+        Column(
+          modifier = Modifier.fillMaxSize().padding(if (isNarrow) 10.dp else 14.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+          // Submenu Header
           Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Icon(
-              imageVector = Icons.Rounded.FiberManualRecord,
-              contentDescription = null,
-              tint = if (enabled) OfflineRed else DashTextMuted,
-              modifier = Modifier.size(18.dp),
-            )
-            Column {
-              Text(
-                text =
-                  "${tr(lang, "Nahrávání", "Recording")} · " +
-                    cameraName.ifBlank { "${tr(lang, "Kamera", "Camera")} ${slotIndex + 1}" },
-                style = MaterialTheme.typography.titleMedium,
-                color = DashTextPrimary,
+            Row(
+              modifier = Modifier.weight(1f),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.FiberManualRecord,
+                contentDescription = null,
+                tint = if (enabled) OfflineRed else DashTextMuted,
+                modifier = Modifier.size(18.dp),
               )
-              Text(
-                text =
-                  tr(
-                    lang,
-                    "Aktivace, režim záznamu (kontinuální / pohyb), kvalita, velikost a doba uchování",
-                    "Activation, mode (continuous / motion), quality, max size & retention days",
-                  ),
-                style = MaterialTheme.typography.labelSmall,
-                color = DashTextSecondary,
-              )
+              Column {
+                Text(
+                  text =
+                    "${tr(lang, "Nahrávání", "Recording")} · " +
+                      cameraName.ifBlank { "${tr(lang, "Kamera", "Camera")} ${slotIndex + 1}" },
+                  style = MaterialTheme.typography.titleMedium,
+                  color = DashTextPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text =
+                    tr(
+                      lang,
+                      "Aktivace, režim záznamu (kontinuální / pohyb), kvalita, velikost a doba uchování",
+                      "Activation, mode (continuous / motion), quality, max size & retention days",
+                    ),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = DashTextSecondary,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+              Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = DashTextSecondary)
             }
           }
-          IconButton(onClick = onDismiss) {
-            Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = DashTextSecondary)
-          }
-        }
 
-        // Two-column spacious configuration body
-        Row(
-          modifier = Modifier.weight(1f).fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          // Left Column: Activation + Recording Mode + Motion Detection
-          Column(
-            modifier =
-              Modifier.weight(1f)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
-                .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
-                .padding(12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
+          @Composable
+          fun RenderLeftRecordingModeCard(modifier: Modifier) {
+            Column(
+              modifier =
+                modifier
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Row(
               modifier =
                 Modifier.fillMaxWidth()
@@ -1057,20 +1094,20 @@ fun CameraRecordingSubmenuDialog(
                 )
               }
             }
+            }
           }
 
-          // Right Column: Quality (SD/HD), Max Storage Size, Retention Days
-          Column(
-            modifier =
-              Modifier.weight(1f)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
-                .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
-                .padding(12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
+          @Composable
+          fun RenderRightQualityQuotaCard(modifier: Modifier) {
+            Column(
+              modifier =
+                modifier
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Text(
               text = tr(lang, "Kvalita záznamu", "Recording quality"),
               style = MaterialTheme.typography.labelMedium,
@@ -1174,36 +1211,55 @@ fun CameraRecordingSubmenuDialog(
               }
             }
           }
-        }
-
-        HorizontalDivider(color = DashSurfaceBorder)
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.End,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
-            Text(tr(lang, "Zrušit", "Cancel"), color = DashTextSecondary)
           }
-          Spacer(Modifier.width(8.dp))
-          Button(
-            onClick = {
-              onUserActivity()
-              onConfirm(
-                enabled,
-                mode,
-                quality,
-                maxSizeMb,
-                retentionDays,
-                motionSensitivity,
-                motionDurationMinutes,
-              )
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = MenuBlue),
-            modifier = Modifier.height(48.dp).testTag("camera_recording_submenu_confirm"),
+
+          if (isNarrow) {
+            Column(
+              modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              RenderLeftRecordingModeCard(Modifier.fillMaxWidth())
+              RenderRightQualityQuotaCard(Modifier.fillMaxWidth())
+            }
+          } else {
+            Row(
+              modifier = Modifier.weight(1f).fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              RenderLeftRecordingModeCard(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()))
+              RenderRightQualityQuotaCard(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()))
+            }
+          }
+
+          HorizontalDivider(color = DashSurfaceBorder)
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text(tr(lang, "Hotovo", "Done"), color = Color.White)
+            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
+              Text(tr(lang, "Zrušit", "Cancel"), color = DashTextSecondary)
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(
+              onClick = {
+                onUserActivity()
+                onConfirm(
+                  enabled,
+                  mode,
+                  quality,
+                  maxSizeMb,
+                  retentionDays,
+                  motionSensitivity,
+                  motionDurationMinutes,
+                )
+              },
+              colors = ButtonDefaults.buttonColors(containerColor = MenuBlue),
+              modifier = Modifier.height(48.dp).testTag("camera_recording_submenu_confirm"),
+            ) {
+              Text(tr(lang, "Hotovo", "Done"), color = Color.White)
+            }
           }
         }
       }

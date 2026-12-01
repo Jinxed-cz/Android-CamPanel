@@ -75,10 +75,12 @@ data class CameraSlot(
     const val DEFAULT_MANUAL_USERNAME = "admin"
     const val DEFAULT_MANUAL_RTSP_PATH = "/stream1"
 
+    private const val STREAM_SCHEME_PATTERN = "(?:rtsp[st]?|rtmps?|https?|udp|rtp|mms)"
+
     fun extractHost(streamUrl: String, fallbackAddress: String = ""): String {
       val trimmed = streamUrl.trim()
       val match =
-        Regex("^(?:rtsp|https?)://(?:[^:@/]+(?::[^@/]*)?@)?([^:/?#]+)", RegexOption.IGNORE_CASE)
+        Regex("^${STREAM_SCHEME_PATTERN}://(?:[^:@/]+(?::[^@/]*)?@)?([^:/?#]+)", RegexOption.IGNORE_CASE)
           .find(trimmed)
       return match?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
         ?: fallbackAddress.trim()
@@ -87,7 +89,7 @@ data class CameraSlot(
     fun extractPort(streamUrl: String, defaultPort: String = DEFAULT_MANUAL_RTSP_PORT.toString()): String {
       val trimmed = streamUrl.trim()
       val match =
-        Regex("^(?:rtsp|https?)://(?:[^:@/]+(?::[^@/]*)?@)?[^:/?#]+:(\\d+)", RegexOption.IGNORE_CASE)
+        Regex("^${STREAM_SCHEME_PATTERN}://(?:[^:@/]+(?::[^@/]*)?@)?[^:/?#]+:(\\d+)", RegexOption.IGNORE_CASE)
           .find(trimmed)
       return match?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: defaultPort
     }
@@ -96,10 +98,16 @@ data class CameraSlot(
       val trimmed = streamUrl.trim()
       if (trimmed.isEmpty()) return defaultPath
       val match =
-        Regex("^(?:rtsp|https?)://(?:[^:@/]+(?::[^@/]*)?@)?[^:/?#]+(?::\\d+)?(/.*)$", RegexOption.IGNORE_CASE)
+        Regex("^${STREAM_SCHEME_PATTERN}://(?:[^:@/]+(?::[^@/]*)?@)?[^:/?#]+(?::\\d+)?(/.*)$", RegexOption.IGNORE_CASE)
           .find(trimmed)
       val path = match?.groupValues?.getOrNull(1)
       return if (path.isNullOrBlank()) defaultPath else path
+    }
+
+    fun extractScheme(streamUrl: String, defaultScheme: String = "rtsp"): String {
+      val trimmed = streamUrl.trim()
+      val match = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*)://").find(trimmed)
+      return match?.groupValues?.getOrNull(1)?.lowercase(java.util.Locale.ROOT) ?: defaultScheme
     }
 
     fun buildManualStreamUrl(
@@ -108,19 +116,36 @@ data class CameraSlot(
       path: String = DEFAULT_MANUAL_RTSP_PATH,
       isHttp: Boolean = false,
       useHttps: Boolean = false,
+      explicitScheme: String? = null,
     ): String {
       val cleanIp = ipAddress.trim()
       if (cleanIp.isEmpty()) return ""
-      val defaultPort = if (useHttps) 443 else DEFAULT_MANUAL_RTSP_PORT
+      val scheme =
+        explicitScheme?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotBlank() }
+          ?: when {
+            useHttps -> "https"
+            isHttp -> "http"
+            else -> "rtsp"
+          }
+      val defaultPort =
+        when (scheme) {
+          "https" -> 443
+          "http" -> 80
+          "rtsps" -> 322
+          "rtmp" -> 1935
+          "rtmps" -> 443
+          "udp", "rtp" -> 5004
+          "mms" -> 1755
+          else -> DEFAULT_MANUAL_RTSP_PORT
+        }
       val cleanPort = portText.trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: defaultPort
       val normalizedPath =
-        if (path.isBlank()) "/"
-        else if (path.startsWith("/")) path else "/$path"
-      val scheme =
         when {
-          useHttps -> "https"
-          isHttp -> "http"
-          else -> "rtsp"
+          scheme == "udp" || scheme == "rtp" ->
+            if (path.isBlank() || path == "/") "" else if (path.startsWith("/")) path else "/$path"
+          path.isBlank() -> "/"
+          path.startsWith("/") -> path
+          else -> "/$path"
         }
       return "$scheme://$cleanIp:$cleanPort$normalizedPath"
     }
@@ -129,6 +154,7 @@ data class CameraSlot(
       rawInput: String,
       defaultIsHttp: Boolean = false,
       useHttps: Boolean = false,
+      defaultScheme: String? = null,
     ): String {
       val trimmed = rawInput.trim()
       if (trimmed.isEmpty()) return ""
@@ -136,11 +162,13 @@ data class CameraSlot(
         return trimmed
       }
       val scheme =
-        when {
-          useHttps -> "https://"
-          defaultIsHttp -> "http://"
-          else -> "rtsp://"
-        }
+        defaultScheme?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotBlank() }
+          ?.let { "$it://" }
+          ?: when {
+            useHttps -> "https://"
+            defaultIsHttp -> "http://"
+            else -> "rtsp://"
+          }
       return "$scheme$trimmed"
     }
 
@@ -149,10 +177,14 @@ data class CameraSlot(
       if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
       return lower.contains("/livestream/") ||
         lower.contains(".m3u8") ||
+        lower.contains(".mpd") ||
+        lower.contains(".flv") ||
         lower.contains(".ts") ||
         lower.contains(".mp4") ||
         lower.contains(".mjpg") ||
         lower.contains("/mjpeg") ||
+        lower.contains("video.cgi") ||
+        lower.contains("nphmotionjpeg") ||
         lower.contains("/video") ||
         lower.contains("videostream") ||
         lower.contains("action=stream")
@@ -179,6 +211,15 @@ data class CameraSlot(
       Regex("/Streaming/Channels/(\\d+)0[12]").find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
         return (it - 1).coerceIn(0, 7)
       }
+      Regex("/h264/ch(\\d+)/").find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+        return (it - 1).coerceIn(0, 7)
+      }
+      Regex("/unicast/c(\\d+)/s[01]").find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+        return (it - 1).coerceIn(0, 7)
+      }
+      Regex("Preview_(\\d+)_(?:main|sub)", RegexOption.IGNORE_CASE).find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+        return (it - 1).coerceIn(0, 7)
+      }
       return defaultChannel.coerceIn(0, 7)
     }
 
@@ -194,6 +235,11 @@ data class CameraSlot(
       Regex("/Streaming/Channels/\\d+0([12])").find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
         return if (it == 2) 1 else 0
       }
+      Regex("/unicast/c\\d+/s([01])").find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+        return if (it == 1) 1 else 0
+      }
+      if (Regex("/sub/av_stream|_sub(?:$|\\?)", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) return 1
+      if (Regex("/main/av_stream|_main(?:$|\\?)", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) return 0
       return defaultQuality.coerceIn(0, 1)
     }
 
@@ -208,6 +254,7 @@ data class CameraSlot(
       val q = qualityIndex.coerceIn(0, 1)
       val chTwoDigit = String.format(java.util.Locale.US, "%02d", ch0)
       val chOneBased = ch0 + 1
+      val chOneTwoDigit = String.format(java.util.Locale.US, "%02d", chOneBased)
       val trimmed = streamUrl.trim()
       val host = extractHost(trimmed, fallbackIp).ifBlank { "192.168.1.50" }
       val port = extractPort(trimmed, fallbackPort.ifBlank { DEFAULT_MANUAL_RTSP_PORT.toString() })
@@ -232,6 +279,16 @@ data class CameraSlot(
           trimmed.replace(Regex("/kam\\d+$"), "/kam$chOneBased")
         Regex("/Streaming/Channels/\\d+0[12]").containsMatchIn(trimmed) ->
           trimmed.replace(Regex("/Streaming/Channels/\\d+0[12]"), "/Streaming/Channels/${chOneBased}0${q + 1}")
+        Regex("/h264/ch\\d+/(?:main|sub)/av_stream").containsMatchIn(trimmed) -> {
+          val streamName = if (q == 1) "sub" else "main"
+          trimmed.replace(Regex("/h264/ch\\d+/(?:main|sub)/av_stream"), "/h264/ch$chOneBased/$streamName/av_stream")
+        }
+        Regex("/unicast/c\\d+/s[01]/live").containsMatchIn(trimmed) ->
+          trimmed.replace(Regex("/unicast/c\\d+/s[01]/live"), "/unicast/c$chOneBased/s$q/live")
+        Regex("Preview_\\d+_(?:main|sub)", RegexOption.IGNORE_CASE).containsMatchIn(trimmed) -> {
+          val suffix = if (q == 1) "sub" else "main"
+          trimmed.replace(Regex("Preview_\\d+_(?:main|sub)", RegexOption.IGNORE_CASE), "Preview_${chOneTwoDigit}_$suffix")
+        }
         else ->
           buildManualStreamUrl(host, port, "/ch${ch0}_${q}.264")
       }
@@ -261,19 +318,37 @@ enum class NvrProtocolPreset(
   val defaultRtspPort: Int,
 ) {
   ESEECLOUD_JOOAN("EseeCloud", "EseeCloud", 554),
-  ONVIF("ONVIF", "ONVIF NVR (port 8899 / 80)", 554),
-  XMEYE("XMEye", "XMEye / NetSurveillance", 554),
-  DAHUA("Dahua", "Dahua / Generic NVR", 554),
-  HIKVISION("Hikvision", "Hikvision NVR", 554);
+  HIKVISION("Hikvision", "Hikvision / HiLook / Annke", 554),
+  DAHUA("Dahua", "Dahua / Amcrest / Lorex", 554),
+  XMEYE("XMEye", "XMEye / NetSurv / iCSee", 554),
+  ONVIF("ONVIF", "ONVIF NVR (8899 / 2020 / 80)", 554),
+  REOLINK("Reolink", "Reolink NVR", 554),
+  TAPO("Tapo", "TP-Link Tapo (ONVIF 2020)", 554),
+  TP_LINK_VIGI("VIGI", "TP-Link VIGI NVR", 554),
+  UNIVIEW("Uniview", "Uniview (UNV) NVR", 554),
+  SWANN_ZOSI("Swann", "Swann / ZOSI / Sannce NVR", 554),
+  FOSCAM("Foscam", "Foscam / Wansview NVR", 554),
+  SYNOLOGY_FRIGATE("Synology", "Synology / Frigate / Blue Iris", 554),
+  UNIFI_PROTECT("UniFi", "UniFi Protect (RTSPS 7441)", 7441),
+  LSC_TUYA("LSC", "LSC Smart Connect / Tuya (LAN)", 8554);
 
   fun labelFor(language: AppLanguage): String =
     if (language == AppLanguage.EN) {
       when (this) {
         ESEECLOUD_JOOAN -> "EseeCloud"
-        ONVIF -> "ONVIF NVR (port 8899 / 80)"
-        XMEYE -> "XMEye / NetSurveillance"
-        DAHUA -> "Dahua / Generic NVR"
-        HIKVISION -> "Hikvision NVR"
+        HIKVISION -> "Hikvision / HiLook / Annke"
+        DAHUA -> "Dahua / Amcrest / Lorex"
+        XMEYE -> "XMEye / NetSurv / iCSee"
+        ONVIF -> "ONVIF NVR (8899 / 2020 / 80)"
+        REOLINK -> "Reolink NVR"
+        TAPO -> "TP-Link Tapo (ONVIF 2020)"
+        TP_LINK_VIGI -> "TP-Link VIGI NVR"
+        UNIVIEW -> "Uniview (UNV) NVR"
+        SWANN_ZOSI -> "Swann / ZOSI / Sannce NVR"
+        FOSCAM -> "Foscam / Wansview NVR"
+        SYNOLOGY_FRIGATE -> "Synology / Frigate / Blue Iris"
+        UNIFI_PROTECT -> "UniFi Protect (RTSPS 7441)"
+        LSC_TUYA -> "LSC Smart Connect / Tuya (LAN)"
       }
     } else {
       label
@@ -285,19 +360,36 @@ data class RtspPathPreset(
   val path: String,
   val isHttp: Boolean = false,
   val defaultPort: Int? = null,
+  val scheme: String = if (isHttp) "http" else "rtsp",
 ) {
   companion object {
+    val TapoPresets =
+      listOf(
+        RtspPathPreset("Tapo HD (/stream1)", "/stream1", defaultPort = 554, scheme = "rtsp"),
+        RtspPathPreset("Tapo SD (/stream2)", "/stream2", defaultPort = 554, scheme = "rtsp"),
+      )
+
     val CommonPresets =
       listOf(
-        RtspPathPreset("Tapo / Obecná", "/stream1"),
-        RtspPathPreset("EseeCloud (RTSP)", "/ch0_0.264"),
-        RtspPathPreset("EseeCloud NVR (/live)", "/live/ch00_0"),
-        RtspPathPreset("EseeCloud (HTTP)", "/cgi-bin/snapshot.cgi?chn=0&u=admin&p=", isHttp = true),
-        RtspPathPreset("XMEye / NetSurv", "/user=admin&password=&channel=1&stream=0.sdp"),
-        RtspPathPreset("Dahua / Generic", "/cam/realmonitor?channel=1&subtype=1"),
-        RtspPathPreset("Hikvision", "/Streaming/Channels/101"),
-        RtspPathPreset("Reolink", "/h264Preview_01_sub"),
-        RtspPathPreset("Xiaomi / Dafang", "/unicast"),
+        RtspPathPreset("Hikvision K1 HD", "/Streaming/Channels/101", defaultPort = 554),
+        RtspPathPreset("Hikvision K1 SD", "/Streaming/Channels/102", defaultPort = 554),
+        RtspPathPreset("Hikvision NVR av_stream", "/h264/ch1/main/av_stream", defaultPort = 554),
+        RtspPathPreset("TP-Link Tapo HD", "/stream1", defaultPort = 554),
+        RtspPathPreset("TP-Link Tapo SD", "/stream2", defaultPort = 554),
+        RtspPathPreset("EseeCloud (RTSP)", "/ch0_0.264", defaultPort = 554),
+        RtspPathPreset("EseeCloud NVR (/live)", "/live/ch00_0", defaultPort = 554),
+        RtspPathPreset("XMEye / NetSurv", "/user=admin&password=&channel=1&stream=0.sdp", defaultPort = 554),
+        RtspPathPreset("Dahua / Amcrest", "/cam/realmonitor?channel=1&subtype=1", defaultPort = 554),
+        RtspPathPreset("Reolink RTSP", "/h264Preview_01_sub", defaultPort = 554),
+        RtspPathPreset("Uniview (UNV)", "/unicast/c1/s0/live", defaultPort = 554),
+        RtspPathPreset("TP-Link VIGI NVR", "/ch1/main/av_stream", defaultPort = 554),
+        RtspPathPreset("Swann / ZOSI NVR", "/ch01/0", defaultPort = 554),
+        RtspPathPreset("Synology / Surveillance", "/Sms=1.unicast", defaultPort = 554),
+        RtspPathPreset("LSC / Tuya LAN", "/h264_stream", defaultPort = 8554),
+        RtspPathPreset("Axis (/axis-media)", "/axis-media/media.amp", defaultPort = 554),
+        RtspPathPreset("Foscam (/videoMain)", "/videoMain", defaultPort = 554),
+        RtspPathPreset("Ezviz / Imou", "/h264_stream", defaultPort = 554),
+        RtspPathPreset("Xiaomi / Dafang", "/unicast", defaultPort = 554),
       )
 
     val IpCameraPresets =
@@ -306,10 +398,25 @@ data class RtspPathPreset(
         RtspPathPreset("IP Webcam (/shot.jpg)", "/shot.jpg", isHttp = true, defaultPort = 8080),
         RtspPathPreset("MJPEG (/mjpeg)", "/mjpeg", isHttp = true, defaultPort = 80),
         RtspPathPreset("MJPEG (/mjpg/video.mjpg)", "/mjpg/video.mjpg", isHttp = true, defaultPort = 80),
+        RtspPathPreset("Axis MJPEG (video.cgi)", "/axis-cgi/mjpg/video.cgi", isHttp = true, defaultPort = 80),
         RtspPathPreset("Snapshot (/snapshot.jpg)", "/snapshot.jpg", isHttp = true, defaultPort = 80),
         RtspPathPreset("ESP32-CAM (/capture)", "/capture", isHttp = true, defaultPort = 81),
         RtspPathPreset("EseeCloud (HTTP)", "/cgi-bin/snapshot.cgi?chn=0&u=admin&p=", isHttp = true, defaultPort = 80),
-        RtspPathPreset("HLS (/stream.m3u8)", "/stream.m3u8", isHttp = true, defaultPort = 80),
+        RtspPathPreset("HLS (.m3u8)", "/stream.m3u8", isHttp = true, defaultPort = 80),
+        RtspPathPreset("MPEG-DASH (.mpd)", "/manifest.mpd", isHttp = true, defaultPort = 80),
+        RtspPathPreset("HTTP-FLV (.flv)", "/live/stream.flv", isHttp = true, defaultPort = 8080),
+      )
+
+    val ExtendedProtocolPresets =
+      listOf(
+        RtspPathPreset("RTSPS (UniFi :7441)", "/stream", defaultPort = 7441, scheme = "rtsps"),
+        RtspPathPreset("RTSPS (TLS :322)", "/stream1", defaultPort = 322, scheme = "rtsps"),
+        RtspPathPreset("RTMP (Reolink :1935)", "/bcs/channel0_main.bcs", defaultPort = 1935, scheme = "rtmp"),
+        RtspPathPreset("RTMP (/live/stream)", "/live/stream", defaultPort = 1935, scheme = "rtmp"),
+        RtspPathPreset("RTMPS (TLS :443)", "/live/stream", defaultPort = 443, scheme = "rtmps"),
+        RtspPathPreset("UDP MPEG-TS (:5004)", "", defaultPort = 5004, scheme = "udp"),
+        RtspPathPreset("RTP Stream (:5004)", "", defaultPort = 5004, scheme = "rtp"),
+        RtspPathPreset("MMS / ASF (:1755)", "/stream", defaultPort = 1755, scheme = "mms"),
       )
   }
 }
@@ -419,6 +526,22 @@ sealed interface WeatherUiState {
 
   data class Error(val message: String, val cachedData: AladinForecastData? = null) :
     WeatherUiState
+}
+
+data class WeatherRadarData(
+  val hostUrl: String,
+  val framePath: String,
+  val frameTimestampSec: Long,
+  val fetchedAtMs: Long,
+  val isForecastFrame: Boolean = false,
+)
+
+sealed interface WeatherRadarUiState {
+  data object Loading : WeatherRadarUiState
+
+  data class Ready(val data: WeatherRadarData, val isRefreshing: Boolean = false) : WeatherRadarUiState
+
+  data class Error(val message: String, val cachedData: WeatherRadarData? = null) : WeatherRadarUiState
 }
 
 enum class RadioStation(
@@ -552,6 +675,24 @@ data class ActiveRadioStation(
         subtitle = meta.ifBlank { "Oblíbené" },
       )
     }
+
+    fun resolveSavedStation(
+      selectedId: String?,
+      favorites: List<FavoriteRadioStation>,
+    ): ActiveRadioStation {
+      val cleanId = selectedId?.trim().orEmpty()
+      val matchingFav = favorites.firstOrNull { it.id == cleanId }
+      if (matchingFav != null) {
+        return fromFavorite(matchingFav)
+      }
+      val matchingPreset = RadioStation.entries.firstOrNull { it.id == cleanId } ?: RadioStation.KISS
+      return fromPreset(matchingPreset)
+    }
+
+    fun shouldAutoPlayOnLaunch(
+      autoPlayOnLaunch: Boolean,
+      showOnlineRadio: Boolean,
+    ): Boolean = autoPlayOnLaunch && showOnlineRadio
   }
 }
 
@@ -622,14 +763,81 @@ enum class ClockStylePreset(
   }
 }
 
+enum class AppOrientationMode(
+  val id: String,
+  val labelCs: String,
+  val labelEn: String,
+) {
+  LANDSCAPE("landscape", "Na šířku", "Landscape"),
+  PORTRAIT("portrait", "Na výšku", "Portrait");
+
+  fun labelFor(language: AppLanguage): String =
+    if (language == AppLanguage.EN) labelEn else labelCs
+
+  companion object {
+    fun fromId(id: String?): AppOrientationMode =
+      entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: LANDSCAPE
+  }
+}
+
+enum class DashboardMediaSlotMode(
+  val id: String,
+  val labelCs: String,
+  val labelEn: String,
+) {
+  RADIO("radio", "Online rádio", "Online Radio"),
+  WEATHER_RADAR("radar", "Meteo mapa (radar)", "Weather Radar Map");
+
+  fun labelFor(language: AppLanguage): String =
+    if (language == AppLanguage.EN) labelEn else labelCs
+
+  companion object {
+    fun fromId(id: String?): DashboardMediaSlotMode =
+      entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: RADIO
+  }
+}
+
+enum class RadarMapThemeMode(
+  val id: String,
+  val labelCs: String,
+  val labelEn: String,
+) {
+  DARK("dark", "Tmavý", "Dark"),
+  LIGHT("light", "Světlý", "Light");
+
+  fun labelFor(language: AppLanguage): String =
+    if (language == AppLanguage.EN) labelEn else labelCs
+
+  companion object {
+    fun fromId(id: String?): RadarMapThemeMode =
+      entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DARK
+  }
+}
+
 @JsonClass(generateAdapter = true)
 data class AppearanceSettings(
   val appColorSchemeId: String = AppColorSchemePreset.COBALT_DARK.id,
   val weatherColorThemeId: String = WeatherColorThemePreset.CLASSIC_ALADIN.id,
   val clockStyleId: String = ClockStylePreset.DIGITAL_MONO.id,
   val showClockSeconds: Boolean = true,
-  val showBatteryStatus: Boolean = false,
-)
+  val showBatteryStatus: Boolean = true,
+  val orientationModeId: String = AppOrientationMode.LANDSCAPE.id,
+  val dashboardMediaSlotId: String = DashboardMediaSlotMode.RADIO.id,
+  val showWeatherForecast: Boolean = true,
+  val showOnlineRadio: Boolean = true,
+  val showWeatherRadar: Boolean = false,
+  val showIntercom: Boolean = false,
+  val radarMapThemeId: String = RadarMapThemeMode.DARK.id,
+) {
+  val orientationMode: AppOrientationMode
+    get() = AppOrientationMode.fromId(orientationModeId)
+
+  val dashboardMediaSlotMode: DashboardMediaSlotMode
+    get() = DashboardMediaSlotMode.fromId(dashboardMediaSlotId)
+
+  val radarMapThemeMode: RadarMapThemeMode
+    get() = RadarMapThemeMode.fromId(radarMapThemeId)
+}
 
 data class BatteryRuntimeStatus(
   val levelPercent: Int = 100,
@@ -960,14 +1168,29 @@ object RecordingRetentionPolicy {
     val rawPlayback = slot.effectivePlaybackUrl()
     if (rawPlayback.isBlank()) return ""
     val lower = rawPlayback.lowercase(java.util.Locale.ROOT)
-    val isRtsp = lower.startsWith("rtsp://") || lower.startsWith("rtspt://")
+    val isRtsp =
+      lower.startsWith("rtsp://") ||
+        lower.startsWith("rtspt://") ||
+        lower.startsWith("rtsps://")
     if (!isRtsp) return rawPlayback
+
+    if (Regex("/stream[12](?:[/?]|$)", RegexOption.IGNORE_CASE).containsMatchIn(rawPlayback)) {
+      val target = if (quality == RecordingQuality.SD) "/stream2" else "/stream1"
+      return rawPlayback.replaceFirst(Regex("/stream[12](?=[/?]|$)", RegexOption.IGNORE_CASE), target)
+    }
+    if (Regex("/video(?:Main|Sub)(?:[/?]|$)", RegexOption.IGNORE_CASE).containsMatchIn(rawPlayback)) {
+      val target = if (quality == RecordingQuality.SD) "/videoSub" else "/videoMain"
+      return rawPlayback.replaceFirst(Regex("/video(?:Main|Sub)(?=[/?]|$)", RegexOption.IGNORE_CASE), target)
+    }
 
     val targetQualityIdx = if (quality == RecordingQuality.SD) 1 else 0
     val hasQualityPattern =
       Regex("/(?:live/)?ch\\d+_\\d+").containsMatchIn(rawPlayback) ||
         Regex("(?:subtype|stream)=\\d+").containsMatchIn(rawPlayback) ||
-        Regex("/Streaming/Channels/\\d+0[12]").containsMatchIn(rawPlayback)
+        Regex("/Streaming/Channels/\\d+0[12]").containsMatchIn(rawPlayback) ||
+        Regex("/h264/ch\\d+/(?:main|sub)/av_stream").containsMatchIn(rawPlayback) ||
+        Regex("/unicast/c\\d+/s[01]/live").containsMatchIn(rawPlayback) ||
+        Regex("Preview_\\d+_(?:main|sub)", RegexOption.IGNORE_CASE).containsMatchIn(rawPlayback)
     if (!hasQualityPattern) return rawPlayback
 
     val channelZeroBased = CameraSlot.extractChannelZeroBased(rawPlayback, slot.slotIndex)
@@ -980,9 +1203,9 @@ object RecordingRetentionPolicy {
         qualityIndex = targetQualityIdx,
       )
     // Preserve injected username:password credentials if present in rawPlayback
-    val credMatch = Regex("^(rtspt?://[^/@]+@)", RegexOption.IGNORE_CASE).find(rawPlayback)
+    val credMatch = Regex("^(rtsps?t?://[^/@]+@)", RegexOption.IGNORE_CASE).find(rawPlayback)
     return if (credMatch != null && !withChannel.contains("@")) {
-      withChannel.replaceFirst(Regex("^rtspt?://", RegexOption.IGNORE_CASE), credMatch.groupValues[1])
+      withChannel.replaceFirst(Regex("^rtsps?t?://", RegexOption.IGNORE_CASE), credMatch.groupValues[1])
     } else {
       withChannel
     }
@@ -1082,5 +1305,56 @@ object MotionDetectionMath {
     return changedPct >= thresholdPct
   }
 }
+
+object FullscreenPreviewDurationMath {
+  const val FULLSCREEN_INFINITE_SECONDS = -1
+  const val DEFAULT_FULLSCREEN_SECONDS = 10
+
+  val DURATION_SECONDS_STEPS =
+    listOf(10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, FULLSCREEN_INFINITE_SECONDS)
+
+  val LAST_SLIDER_INDEX: Int
+    get() = DURATION_SECONDS_STEPS.lastIndex
+
+  fun isInfinite(seconds: Int): Boolean = seconds < 0
+
+  fun sliderIndexForSeconds(seconds: Int): Int {
+    if (seconds < 0) return LAST_SLIDER_INDEX
+    val clamped = seconds.coerceIn(10, 600)
+    return DURATION_SECONDS_STEPS
+      .dropLast(1)
+      .withIndex()
+      .minByOrNull { (_, value) -> kotlin.math.abs(value - clamped) }
+      ?.index ?: 0
+  }
+
+  fun secondsForSliderIndex(index: Int): Int =
+    DURATION_SECONDS_STEPS[index.coerceIn(0, LAST_SLIDER_INDEX)]
+
+  fun normalizeDurationSeconds(rawSeconds: Int): Int =
+    if (rawSeconds < 0) FULLSCREEN_INFINITE_SECONDS
+    else secondsForSliderIndex(sliderIndexForSeconds(rawSeconds))
+
+  fun formatDurationLabel(seconds: Int, language: AppLanguage): String {
+    if (seconds < 0) return "∞"
+    val normalized = normalizeDurationSeconds(seconds)
+    val mins = normalized / 60
+    val remSec = normalized % 60
+    return when {
+      mins == 0 -> "$normalized s"
+      remSec == 0 -> "$mins min"
+      else -> "$mins min $remSec s"
+    }
+  }
+
+  fun formatCountdown(remainingSec: Int): String {
+    if (remainingSec < 0) return "∞"
+    if (remainingSec < 60) return "$remainingSec s"
+    val mins = remainingSec / 60
+    val secs = remainingSec % 60
+    return "$mins:${secs.toString().padStart(2, '0')}"
+  }
+}
+
 
 

@@ -83,6 +83,10 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
       "/Streaming/Channels/102",
       "/cam/realmonitor?channel=1&subtype=1",
       "/cam/realmonitor?channel=1&subtype=0",
+      "/axis-media/media.amp",
+      "/videoMain",
+      "/videoSub",
+      "/h264_stream",
       "/ch0_0.h264",
       "/11",
       "/12",
@@ -100,6 +104,7 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
       "/jpg/image.jpg",
       "/mjpeg",
       "/video.mjpg",
+      "/axis-cgi/mjpg/video.cgi",
       "/axis-cgi/jpg/image.cgi",
     )
 
@@ -126,6 +131,12 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
             discoverOnvif().forEach { cam ->
               val key = cam.ipAddress.ifBlank { cam.id }
               resultsByKey[key] = cam
+            }
+          }
+          val hikvisionJob = async {
+            discoverHikvisionSadp().forEach { cam ->
+              val key = cam.ipAddress.ifBlank { cam.id }
+              resultsByKey.putIfAbsent(key, cam)
             }
           }
           val xmeyeJob = async {
@@ -171,7 +182,7 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
               }
             }
           }
-          awaitAll(onvifJob, xmeyeJob, dahuaJob, ssdpJob, mdnsJob, subnetJob)
+          awaitAll(onvifJob, hikvisionJob, xmeyeJob, dahuaJob, ssdpJob, mdnsJob, subnetJob)
         }
       } finally {
         if (multicastLock?.isHeld == true) {
@@ -182,14 +193,18 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
       resultsByKey.values.sortedWith(
         compareBy<DiscoveredNetworkCamera> {
           when (it.discoveryType) {
-            "ONVIF" -> 0
-            "EseeCloud" -> 1
-            "XMEye" -> 2
-            "Dahua" -> 3
-            "RTSP" -> 4
-            "mDNS" -> 5
-            "HTTP/MJPEG" -> 6
-            else -> 7
+            "Tapo" -> 0
+            "ONVIF" -> 1
+            "EseeCloud" -> 2
+            "XMEye" -> 3
+            "Dahua" -> 4
+            "Hikvision" -> 5
+            "RTSP" -> 6
+            "RTSPS" -> 7
+            "RTMP" -> 8
+            "mDNS" -> 9
+            "HTTP/MJPEG" -> 10
+            else -> 11
           }
         }.thenBy { it.ipAddress }
       )
@@ -218,11 +233,12 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
         val ch = channelIndex.coerceAtLeast(0)
         val ip = camera.ipAddress.trim()
 
-        // 1. Try ONVIF GetProfiles + GetStreamUri (supports multi-channel NVRs on xAddrs or port 8899/80)
+        // 1. Try ONVIF GetProfiles + GetStreamUri (supports multi-channel NVRs on xAddrs or port 2020/8899/80)
         val candidateXAddrs =
           buildList {
             if (camera.xAddrs.isNotBlank()) add(camera.xAddrs)
             if (ip.isNotBlank()) {
+              if (isTcpPortOpen(ip, 2020, 250)) add("http://$ip:2020/onvif/device_service")
               if (isTcpPortOpen(ip, 8899, 250)) add("http://$ip:8899/onvif/device_service")
               if (isTcpPortOpen(ip, 80, 250)) add("http://$ip/onvif/device_service")
             }
@@ -246,7 +262,10 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
         // 3. Probe RTSP paths prioritized by camera/NVR family across candidate RTSP ports (configured, 554, 80)
         var sawAuthFailure = false
         if (ip.isNotBlank()) {
-          val portsToTry = listOf(camera.rtspPort, 554, 80, 8554).distinct().filter { isTcpPortOpen(ip, it, 280) }
+          val portsToTry =
+            listOf(camera.rtspPort, 554, 80, 8554, 7447, 5554)
+              .distinct()
+              .filter { isTcpPortOpen(ip, it, 280) }
           val candidatePaths = buildPrioritizedRtspPaths(camera.discoveryType, ch, username, password)
           for (port in portsToTry) {
             val probeOutcome =
@@ -282,14 +301,30 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
           error("Kamera/NVR na $ip odmítla přihlášení (401). Zkontrolujte jméno a heslo zařízení.")
         }
 
-        // 5. Fallback ONLY when RTSP port actually responds on the host
+        // 5. Fallback ONLY when RTSP/RTMP/RTSPS port actually responds on the host
+        if ((camera.discoveryType == "RTMP") && ip.isNotBlank() && isTcpPortOpen(ip, 1935, 250)) {
+          return@runCatching camera.candidateStreamUrl.ifBlank { "rtmp://$ip:1935/bcs/channel${ch}_main.bcs" }
+        }
+        if ((camera.discoveryType == "RTSPS" || camera.discoveryType == "UniFi") && ip.isNotBlank() && isTcpPortOpen(ip, 7441, 250)) {
+          return@runCatching camera.candidateStreamUrl.ifBlank { "rtsps://$ip:7441/stream" }
+        }
         if (ip.isNotBlank() && rtspPortAvailable(ip, camera.rtspPort)) {
           val u = username.ifBlank { "admin" }
+          val chTwo = String.format(Locale.US, "%02d", ch + 1)
           return@runCatching when (camera.discoveryType) {
+            "Tapo" -> "rtsp://$ip:${camera.rtspPort}/stream1"
             "EseeCloud" -> "rtsp://$ip:${camera.rtspPort}/ch${ch}_0.264"
             "XMEye" -> "rtsp://$ip:${camera.rtspPort}/user=$u&password=$password&channel=${ch + 1}&stream=0.sdp"
             "Dahua" -> "rtsp://$ip:${camera.rtspPort}/cam/realmonitor?channel=${ch + 1}&subtype=1"
             "Hikvision" -> "rtsp://$ip:${camera.rtspPort}/Streaming/Channels/${ch + 1}02"
+            "Reolink" -> "rtsp://$ip:${camera.rtspPort}/h264Preview_${chTwo}_sub"
+            "Uniview" -> "rtsp://$ip:${camera.rtspPort}/unicast/c${ch + 1}/s1/live"
+            "VIGI" -> "rtsp://$ip:${camera.rtspPort}/ch${ch + 1}/sub/av_stream"
+            "Swann" -> "rtsp://$ip:${camera.rtspPort}/ch${chTwo}/1"
+            "Foscam" -> "rtsp://$ip:${camera.rtspPort}/videoSub"
+            "Synology" -> "rtsp://$ip:${camera.rtspPort}/Sms=${ch + 1}.unicast"
+            "UniFi" -> "rtsp://$ip:${camera.rtspPort}/stream"
+            "LSC" -> "rtsp://$ip:${camera.rtspPort}/h264_stream"
             else ->
               if (ch == 0 && camera.candidateStreamUrl.isNotBlank()) camera.candidateStreamUrl
               else "rtsp://$ip:${camera.rtspPort}/ch${ch}_0.264"
@@ -355,16 +390,17 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
           channelsZeroBased.map { it.coerceIn(0, 7) }.distinct().take(4).ifEmpty { listOf(0, 1, 2, 3) }
 
         val reachablePorts =
-          listOf(rtspPort, 554, 80, 8080, 8899, 8000, 5555, 10000, 34567, 37777, 64444)
+          listOf(rtspPort, 554, 80, 2020, 8000, 8080, 8899, 8554, 9000, 1935, 7441, 7447, 5000, 88, 888, 5555, 10000, 34567, 37777, 64444)
             .distinct()
             .filter { isTcpPortOpen(ip, it, timeoutMs = 450) }
 
         if (reachablePorts.isEmpty()) {
-          error("NVR na adrese $ip není v síti dostupné (neodpovídá žádný port 80/554/8899/10000). Zkontrolujte místní IP adresu (najdete ji v aplikaci EseeCloud u vašeho Cloud ID) a Wi-Fi.")
+          error("NVR na adrese $ip není v síti dostupné (neodpovídá žádný port 80/554/2020/8899/10000). Zkontrolujte místní IP adresu a Wi-Fi.")
         }
 
         val xAddrs =
           when {
+            2020 in reachablePorts -> "http://$ip:2020/onvif/device_service"
             8899 in reachablePorts -> "http://$ip:8899/onvif/device_service"
             80 in reachablePorts -> "http://$ip/onvif/device_service"
             else -> ""
@@ -488,23 +524,94 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
       listOf(
         "/Streaming/Channels/${chOneBased}02",
         "/Streaming/Channels/${chOneBased}01",
+        "/h264/ch$chOneBased/sub/av_stream",
+        "/h264/ch$chOneBased/main/av_stream",
+        "/ISAPI/Streaming/channels/${chOneBased}02",
+        "/ISAPI/Streaming/channels/${chOneBased}01",
       )
     val reolinkPaths =
       listOf(
         "/h264Preview_${chOneTwoDigit}_sub",
         "/h264Preview_${chOneTwoDigit}_main",
+        "/Preview_${chOneTwoDigit}_sub",
+        "/Preview_${chOneTwoDigit}_main",
+      )
+
+    val tapoPaths =
+      listOf(
+        "/stream1",
+        "/stream2",
+        "/stream3",
+      )
+
+    val univiewPaths =
+      listOf(
+        "/unicast/c$chOneBased/s1/live",
+        "/unicast/c$chOneBased/s0/live",
+        "/media/video2",
+        "/media/video1",
+      )
+
+    val vigiPaths =
+      listOf(
+        "/ch$chOneBased/sub/av_stream",
+        "/ch$chOneBased/main/av_stream",
+        "/stream2",
+        "/stream1",
+      )
+
+    val swannZosiPaths =
+      listOf(
+        "/ch$chOneTwoDigit/1",
+        "/ch$chOneTwoDigit/0",
+        "/Streaming/Channels/${chOneBased}02",
+        "/Streaming/Channels/${chOneBased}01",
+        "/live/ch${chTwoDigit}_1",
+        "/live/ch${chTwoDigit}_0",
+      )
+
+    val foscamPaths =
+      listOf(
+        "/videoSub",
+        "/videoMain",
+        "/live/ch$chOneBased",
+      )
+
+    val synologyPaths =
+      listOf(
+        "/Sms=$chOneBased.unicast",
+        "/cam$chOneBased",
+        "/live/ch$chOneBased",
+      )
+
+    val lscTuyaPaths =
+      listOf(
+        "/h264_stream",
+        "/stream0",
+        "/stream1",
+        "/live/ch0",
+        "/ch0_0.264",
       )
 
     return when (discoveryType) {
+      "Tapo" -> (tapoPaths + commonRtspPaths).distinct()
       "EseeCloud" -> (eseeJooanPaths + xmeyePaths + dahuaPaths + commonRtspPaths).distinct()
       "XMEye" -> (xmeyePaths + eseeJooanPaths + commonRtspPaths).distinct()
       "Dahua" -> (dahuaPaths + eseeJooanPaths + commonRtspPaths).distinct()
-      "Hikvision" -> (hikvisionPaths + eseeJooanPaths + commonRtspPaths).distinct()
+      "Hikvision" -> (hikvisionPaths + swannZosiPaths + eseeJooanPaths + commonRtspPaths).distinct()
+      "Reolink" -> (reolinkPaths + commonRtspPaths).distinct()
+      "Uniview" -> (univiewPaths + commonRtspPaths).distinct()
+      "VIGI" -> (vigiPaths + tapoPaths + hikvisionPaths + commonRtspPaths).distinct()
+      "Swann" -> (swannZosiPaths + hikvisionPaths + eseeJooanPaths + commonRtspPaths).distinct()
+      "Foscam" -> (foscamPaths + commonRtspPaths).distinct()
+      "Synology" -> (synologyPaths + commonRtspPaths).distinct()
+      "UniFi" -> listOf("/stream", "/$chOneBased") + commonRtspPaths
+      "LSC" -> (lscTuyaPaths + commonRtspPaths).distinct()
       else ->
         if (ch == 0) {
-          (commonRtspPaths + eseeJooanPaths + xmeyePaths + dahuaPaths + hikvisionPaths + reolinkPaths).distinct()
+          (commonRtspPaths + hikvisionPaths + eseeJooanPaths + xmeyePaths + dahuaPaths + reolinkPaths + univiewPaths + lscTuyaPaths).distinct()
         } else {
-          (eseeJooanPaths + xmeyePaths + dahuaPaths + hikvisionPaths + reolinkPaths).distinct()
+          (hikvisionPaths + eseeJooanPaths + xmeyePaths + dahuaPaths + reolinkPaths + univiewPaths + vigiPaths + swannZosiPaths + synologyPaths).distinct()
         }
     }
   }
@@ -592,9 +699,14 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
               lower.contains("dvr") ||
               lower.contains("hikvision") ||
               lower.contains("dahua") ||
+              lower.contains("uniview") ||
               lower.contains("axis") ||
               lower.contains("reolink") ||
               lower.contains("foscam") ||
+              lower.contains("tapo") ||
+              lower.contains("vigi") ||
+              lower.contains("tuya") ||
+              lower.contains("smartlife") ||
               lower.contains("digitalsecuritycamera")
           if (!looksLikeCamera) continue
 
@@ -826,6 +938,83 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
     return found.values.toList()
   }
 
+  // --- 1d. Hikvision / HiLook / Annke SADP Discovery (UDP 239.255.255.250:37020) ---
+
+  private fun discoverHikvisionSadp(timeoutMs: Long = 2200L): List<DiscoveredNetworkCamera> {
+    val found = LinkedHashMap<String, DiscoveredNetworkCamera>()
+    var socket: DatagramSocket? = null
+    try {
+      socket =
+        DatagramSocket(null).apply {
+          reuseAddress = true
+          broadcast = true
+          bind(InetSocketAddress(0))
+          soTimeout = 450
+        }
+      val sadpUuid = UUID.randomUUID().toString().uppercase(Locale.US)
+      val sadpProbe =
+        """<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>$sadpUuid</Uuid><Types>inquiry</Types></Probe>"""
+          .toByteArray(Charsets.UTF_8)
+      val targets = listOf("239.255.255.250", "255.255.255.255")
+      for (host in targets) {
+        runCatching {
+          socket.send(DatagramPacket(sadpProbe, sadpProbe.size, InetAddress.getByName(host), 37020))
+        }
+      }
+
+      val deadline = System.currentTimeMillis() + timeoutMs
+      val buf = ByteArray(16384)
+      while (System.currentTimeMillis() < deadline) {
+        val pkt = DatagramPacket(buf, buf.size)
+        try {
+          socket.receive(pkt)
+          val xml = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
+          val ipFromXml = extractFirstTagText(xml, "IPv4Address").orEmpty().trim()
+          val ip = ipFromXml.ifBlank { pkt.address?.hostAddress.orEmpty() }
+          if (ip.isBlank()) continue
+          val deviceDesc = extractFirstTagText(xml, "DeviceDescription").orEmpty().trim()
+          val deviceSn = extractFirstTagText(xml, "DeviceSN").orEmpty().trim()
+          val cmdPort = extractFirstTagText(xml, "CommandPort")?.toIntOrNull() ?: 8000
+          val lowerDesc = "$deviceDesc $xml".lowercase(Locale.US)
+          val looksNvr =
+            lowerDesc.contains("nvr") ||
+              lowerDesc.contains("dvr") ||
+              lowerDesc.contains("ds-7") ||
+              lowerDesc.contains("ds-8") ||
+              lowerDesc.contains("ds-9") ||
+              (extractFirstTagText(xml, "DigitalChannelNum")?.toIntOrNull() ?: 0) > 1
+          val channelCount =
+            extractFirstTagText(xml, "DigitalChannelNum")?.toIntOrNull()
+              ?: extractFirstTagText(xml, "AnalogChannelNum")?.toIntOrNull()
+              ?: if (looksNvr) 4 else 1
+
+          found[ip] =
+            DiscoveredNetworkCamera(
+              id = "hikvision_sadp_$ip",
+              name = deviceDesc.ifBlank { "Hikvision ($ip)" }.take(30),
+              ipAddress = ip,
+              discoveryType = "Hikvision",
+              xAddrs = "http://$ip/onvif/device_service",
+              rtspPort = 554,
+              candidateStreamUrl = "rtsp://$ip:554/Streaming/Channels/101",
+              hardwareInfo =
+                buildList {
+                  add("SADP :$cmdPort")
+                  if (deviceSn.isNotBlank()) add(deviceSn.takeLast(9))
+                }.joinToString(" · "),
+              isNvr = looksNvr,
+              detectedChannels = channelCount.coerceAtLeast(1),
+            )
+        } catch (_: SocketTimeoutException) {
+          // continue
+        }
+      }
+    } finally {
+      runCatching { socket?.close() }
+    }
+    return found.values.toList()
+  }
+
   // --- 4. Fast /24 Local Subnet Port & Protocol Sweep ---
 
   private suspend fun scanLocalSubnetCameras(localIp: String?): List<DiscoveredNetworkCamera> =
@@ -853,18 +1042,77 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
     }
 
   private fun probeHostForCameraServices(ip: String): DiscoveredNetworkCamera? {
-    // Check proprietary & standard camera/NVR ports (RTSP 554/8554, XMEye 34567, Dahua 37777, EseeCloud 10000, ONVIF 8899)
+    // Check proprietary & standard camera/NVR ports:
+    // Tapo ONVIF 2020, RTSP 554/8554, XMEye 34567, Dahua 37777, EseeCloud 10000, ONVIF 8899,
+    // Hikvision 8000, RTMP 1935, UniFi RTSPS 7441
+    val hasTapoOnvif = isTcpPortOpen(ip, 2020, timeoutMs = 170)
     val rtspPort =
       when {
         isTcpPortOpen(ip, 554, timeoutMs = 210) -> 554
         isTcpPortOpen(ip, 8554, timeoutMs = 210) -> 8554
+        isTcpPortOpen(ip, 7447, timeoutMs = 170) -> 7447
         else -> null
       }
-    val hasXmeyePort = isTcpPortOpen(ip, 34567, timeoutMs = 170)
-    val hasDahuaPort = !hasXmeyePort && isTcpPortOpen(ip, 37777, timeoutMs = 170)
-    val hasEseePort = !hasXmeyePort && !hasDahuaPort && isTcpPortOpen(ip, 10000, timeoutMs = 180)
+    val hasHikvisionPort = !hasTapoOnvif && isTcpPortOpen(ip, 8000, timeoutMs = 170)
+    val hasReolinkPort = !hasTapoOnvif && !hasHikvisionPort && isTcpPortOpen(ip, 9000, timeoutMs = 170)
+    val hasXmeyePort = !hasTapoOnvif && !hasHikvisionPort && isTcpPortOpen(ip, 34567, timeoutMs = 170)
+    val hasDahuaPort = !hasTapoOnvif && !hasHikvisionPort && !hasXmeyePort && isTcpPortOpen(ip, 37777, timeoutMs = 170)
+    val hasEseePort = !hasTapoOnvif && !hasHikvisionPort && !hasXmeyePort && !hasDahuaPort && isTcpPortOpen(ip, 10000, timeoutMs = 180)
     val hasOnvif8899 = isTcpPortOpen(ip, 8899, timeoutMs = 170)
-    val onvifXAddr = if (hasOnvif8899) "http://$ip:8899/onvif/device_service" else ""
+    val onvifXAddr =
+      when {
+        hasTapoOnvif -> "http://$ip:2020/onvif/device_service"
+        hasOnvif8899 -> "http://$ip:8899/onvif/device_service"
+        else -> ""
+      }
+
+    if (hasTapoOnvif) {
+      val port = rtspPort ?: 554
+      return DiscoveredNetworkCamera(
+        id = "tapo_tcp_$ip",
+        name = "TP-Link Tapo ($ip)",
+        ipAddress = ip,
+        discoveryType = "Tapo",
+        xAddrs = onvifXAddr,
+        rtspPort = port,
+        candidateStreamUrl = "rtsp://$ip:$port/stream1",
+        hardwareInfo = "TP-Link Tapo · ONVIF :2020 · RTSP :$port",
+        isNvr = false,
+        detectedChannels = 1,
+      )
+    }
+
+    if (hasHikvisionPort) {
+      val port = rtspPort ?: 554
+      return DiscoveredNetworkCamera(
+        id = "hikvision_tcp_$ip",
+        name = "Hikvision / HiLook ($ip)",
+        ipAddress = ip,
+        discoveryType = "Hikvision",
+        xAddrs = onvifXAddr.ifBlank { "http://$ip/onvif/device_service" },
+        rtspPort = port,
+        candidateStreamUrl = "rtsp://$ip:$port/Streaming/Channels/101",
+        hardwareInfo = "Port 8000 (Hikvision SDK) · RTSP $port",
+        isNvr = true,
+        detectedChannels = 4,
+      )
+    }
+
+    if (hasReolinkPort) {
+      val port = rtspPort ?: 554
+      return DiscoveredNetworkCamera(
+        id = "reolink_tcp_$ip",
+        name = "Reolink ($ip)",
+        ipAddress = ip,
+        discoveryType = "Reolink",
+        xAddrs = onvifXAddr.ifBlank { "http://$ip/onvif/device_service" },
+        rtspPort = port,
+        candidateStreamUrl = "rtsp://$ip:$port/h264Preview_01_sub",
+        hardwareInfo = "Port 9000 (Reolink) · RTSP $port",
+        isNvr = true,
+        detectedChannels = 4,
+      )
+    }
 
     if (hasXmeyePort) {
       val port = rtspPort ?: 554
@@ -940,16 +1188,70 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
 
     if (rtspPort != null) {
       val serverBanner = probeRtspServerBanner(ip, rtspPort)
+      val isTapoBanner =
+        serverBanner?.contains("tapo", ignoreCase = true) == true ||
+          serverBanner?.contains("tp-link", ignoreCase = true) == true
+      val isHikBanner = serverBanner?.contains("hikvision", ignoreCase = true) == true
+      val isReolinkBanner = serverBanner?.contains("reolink", ignoreCase = true) == true
+      val isUniviewBanner = serverBanner?.contains("uniview", ignoreCase = true) == true || serverBanner?.contains("unv", ignoreCase = true) == true
+      val isTuyaLscBanner = serverBanner?.contains("tuya", ignoreCase = true) == true || serverBanner?.contains("lsc", ignoreCase = true) == true
+      val type =
+        when {
+          isTapoBanner -> "Tapo"
+          isHikBanner -> "Hikvision"
+          isReolinkBanner -> "Reolink"
+          isUniviewBanner -> "Uniview"
+          isTuyaLscBanner -> "LSC"
+          rtspPort == 7447 -> "UniFi"
+          else -> "RTSP"
+        }
       val displayName =
-        serverBanner?.takeIf { it.isNotBlank() }?.let { "$it ($ip)" } ?: "Generic RTSP ($ip)"
+        when {
+          isTapoBanner -> "TP-Link Tapo ($ip)"
+          isHikBanner -> "Hikvision ($ip)"
+          isTuyaLscBanner -> "LSC / Tuya ($ip)"
+          serverBanner?.isNotBlank() == true -> "$serverBanner ($ip)"
+          else -> "Generic RTSP ($ip)"
+        }
       return DiscoveredNetworkCamera(
         id = "rtsp_${ip}_$rtspPort",
         name = displayName.take(30),
         ipAddress = ip,
-        discoveryType = "RTSP",
+        discoveryType = type,
         rtspPort = rtspPort,
-        candidateStreamUrl = "rtsp://$ip:$rtspPort/stream1",
+        candidateStreamUrl =
+          when (type) {
+            "Hikvision" -> "rtsp://$ip:$rtspPort/Streaming/Channels/101"
+            "Reolink" -> "rtsp://$ip:$rtspPort/h264Preview_01_sub"
+            "Uniview" -> "rtsp://$ip:$rtspPort/unicast/c1/s0/live"
+            "LSC" -> "rtsp://$ip:$rtspPort/h264_stream"
+            else -> "rtsp://$ip:$rtspPort/stream1"
+          },
         hardwareInfo = serverBanner?.let { "Port $rtspPort · $it" } ?: "Port $rtspPort",
+      )
+    }
+
+    if (isTcpPortOpen(ip, 7441, timeoutMs = 170)) {
+      return DiscoveredNetworkCamera(
+        id = "rtsps_${ip}_7441",
+        name = "RTSPS / UniFi ($ip)",
+        ipAddress = ip,
+        discoveryType = "RTSPS",
+        rtspPort = 7441,
+        candidateStreamUrl = "rtsps://$ip:7441/stream",
+        hardwareInfo = "RTSPS TLS :7441",
+      )
+    }
+
+    if (isTcpPortOpen(ip, 1935, timeoutMs = 170)) {
+      return DiscoveredNetworkCamera(
+        id = "rtmp_${ip}_1935",
+        name = "RTMP Camera ($ip)",
+        ipAddress = ip,
+        discoveryType = "RTMP",
+        rtspPort = 1935,
+        candidateStreamUrl = "rtmp://$ip:1935/bcs/channel0_main.bcs",
+        hardwareInfo = "RTMP :1935",
       )
     }
 

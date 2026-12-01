@@ -99,7 +99,7 @@ fun OnlineRadioPanel(
         .testTag("online_radio_panel"),
   ) {
     val isCompactHeight = maxHeight < 145.dp
-    val isCompactWidth = maxWidth < 170.dp
+    val isCompactWidth = maxWidth < 185.dp
     val iconBadgeSize =
       when {
         isCompactHeight -> 26.dp
@@ -229,6 +229,9 @@ fun OnlineRadioPanel(
       Spacer(Modifier.height(if (isCompactHeight) 4.dp else 6.dp))
 
       // BOTTOM HALF: Play/Stop button + Volume - and + buttons
+      val volBtnModifier =
+        if (isCompactWidth) Modifier.weight(0.85f).height(48.dp)
+        else Modifier.size(48.dp)
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -237,7 +240,7 @@ fun OnlineRadioPanel(
         // Volume -
         Box(
           modifier =
-            Modifier.size(48.dp)
+            volBtnModifier
               .clip(RoundedCornerShape(8.dp))
               .background(palette.surfaceElevated)
               .border(1.dp, palette.surfaceBorder, RoundedCornerShape(8.dp))
@@ -249,7 +252,7 @@ fun OnlineRadioPanel(
             imageVector = Icons.Rounded.Remove,
             contentDescription = tr(lang, "Snížit hlasitost", "Volume down"),
             tint = DashTextPrimary,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(if (isCompactWidth) 18.dp else 20.dp),
           )
         }
 
@@ -257,7 +260,7 @@ fun OnlineRadioPanel(
         val isActive = radioState.isPlaying || radioState.isBuffering
         Box(
           modifier =
-            Modifier.weight(1f)
+            Modifier.weight(if (isCompactWidth) 1.3f else 1f)
               .height(48.dp)
               .clip(RoundedCornerShape(8.dp))
               .background(if (isActive) OfflineRed else palette.accent)
@@ -276,7 +279,7 @@ fun OnlineRadioPanel(
               imageVector = if (isActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
               contentDescription = if (isActive) "Stop" else "Play",
               tint = Color.White,
-              modifier = Modifier.size(26.dp),
+              modifier = Modifier.size(if (isCompactWidth) 22.dp else 26.dp),
             )
           }
         }
@@ -284,7 +287,7 @@ fun OnlineRadioPanel(
         // Volume +
         Box(
           modifier =
-            Modifier.size(48.dp)
+            volBtnModifier
               .clip(RoundedCornerShape(8.dp))
               .background(palette.surfaceElevated)
               .border(1.dp, palette.surfaceBorder, RoundedCornerShape(8.dp))
@@ -296,7 +299,7 @@ fun OnlineRadioPanel(
             imageVector = Icons.Rounded.Add,
             contentDescription = tr(lang, "Zvýšit hlasitost", "Volume up"),
             tint = DashTextPrimary,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(if (isCompactWidth) 18.dp else 20.dp),
           )
         }
       }
