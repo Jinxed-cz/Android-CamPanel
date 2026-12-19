@@ -92,15 +92,9 @@ import com.example.model.IntercomPeerLiveStatus
 import com.example.model.IntercomRingtonePreset
 import com.example.model.IntercomSettings
 import com.example.model.MAX_INTERCOM_CONTACTS
-import com.example.ui.theme.DashSurfaceBorder
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 import kotlin.math.roundToInt
 
@@ -133,6 +127,7 @@ fun IntercomSettingsTab(
   onUpdateRingtoneVolume: (Int) -> Unit,
   onToggleAutoAnswer: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
+  onPauseInactivityTimer: (String, Boolean) -> Unit = { _, _ -> },
 ) {
   val palette = LocalDashPalette.current
   val lang = LocalAppLanguage.current
@@ -180,12 +175,12 @@ fun IntercomSettingsTab(
 
   val textFieldColors =
     OutlinedTextFieldDefaults.colors(
-      focusedTextColor = DashTextPrimary,
-      unfocusedTextColor = DashTextPrimary,
+      focusedTextColor = palette.textPrimary,
+      unfocusedTextColor = palette.textPrimary,
       focusedBorderColor = palette.accentBright,
       unfocusedBorderColor = palette.surfaceBorder,
       focusedLabelColor = palette.accentBright,
-      unfocusedLabelColor = DashTextSecondary,
+      unfocusedLabelColor = palette.textSecondary,
       cursorColor = palette.accentBright,
     )
 
@@ -202,24 +197,24 @@ fun IntercomSettingsTab(
             modifier =
               Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(TempAmber.copy(alpha = 0.16f))
-                .border(1.dp, TempAmber.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                .background(palette.statusWarning.copy(alpha = 0.16f))
+                .border(1.dp, palette.statusWarning.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
                 .padding(cardPad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = TempAmber)
+            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = palette.statusWarning)
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = tr(lang, "Povolit kameru a mikrofon", "Grant Camera & Microphone"),
                 style = MaterialTheme.typography.titleSmall,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
               )
               Text(
                 text = tr(lang, "Vyžadováno pro videohovory interkomu", "Required for intercom video calls"),
                 style = MaterialTheme.typography.labelSmall,
-                color = DashTextSecondary,
+                color = palette.textSecondary,
               )
             }
             Button(
@@ -232,7 +227,7 @@ fun IntercomSettingsTab(
               colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
               modifier = Modifier.heightIn(min = 48.dp).testTag("intercom_grant_permissions_button"),
             ) {
-              Text(tr(lang, "Povolit", "Allow"), color = Color.White, fontWeight = FontWeight.Bold)
+              Text(tr(lang, "Povolit", "Allow"), color = palette.onAccent, fontWeight = FontWeight.Bold)
             }
           }
         }
@@ -279,7 +274,7 @@ fun IntercomSettingsTab(
                     )
                   },
                 style = MaterialTheme.typography.titleSmall,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
               )
               Text(
@@ -298,7 +293,7 @@ fun IntercomSettingsTab(
                     )
                   },
                 style = MaterialTheme.typography.labelSmall,
-                color = DashTextSecondary,
+                color = palette.textSecondary,
               )
             }
             Button(
@@ -331,7 +326,7 @@ fun IntercomSettingsTab(
               colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
               modifier = Modifier.heightIn(min = 48.dp).testTag("intercom_popup_permission_button"),
             ) {
-              Text(tr(lang, "Povolit", "Enable"), color = Color.White, fontWeight = FontWeight.Bold)
+              Text(tr(lang, "Povolit", "Enable"), color = palette.onAccent, fontWeight = FontWeight.Bold)
             }
           }
         }
@@ -352,7 +347,7 @@ fun IntercomSettingsTab(
               text = tr(lang, "Identita a párovací heslo", "Device Identity & Password"),
               style = MaterialTheme.typography.titleMedium,
               fontSize = 15.sp,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
               fontWeight = FontWeight.Bold,
             )
           }
@@ -381,7 +376,7 @@ fun IntercomSettingsTab(
               colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
               modifier = Modifier.height(52.dp).testTag("intercom_save_name_button"),
             ) {
-              Text(tr(lang, "Uložit", "Save"), color = Color.White, fontWeight = FontWeight.Bold)
+              Text(tr(lang, "Uložit", "Save"), color = palette.onAccent, fontWeight = FontWeight.Bold)
             }
           }
 
@@ -419,7 +414,7 @@ fun IntercomSettingsTab(
                 }
               },
               enabled = passwordDraft.isNotBlank(),
-              colors = ButtonDefaults.buttonColors(containerColor = LiveEmerald),
+              colors = ButtonDefaults.buttonColors(containerColor = palette.statusSuccess),
               modifier = Modifier.height(52.dp).testTag("intercom_save_password_button"),
             ) {
               Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -443,7 +438,7 @@ fun IntercomSettingsTab(
                 )
               },
             style = MaterialTheme.typography.labelSmall,
-            color = if (settings.hasPairingPassword) LiveEmerald else TempAmber,
+            color = if (settings.hasPairingPassword) palette.statusSuccess else palette.statusWarning,
           )
         }
 
@@ -472,7 +467,7 @@ fun IntercomSettingsTab(
                 text = tr(lang, "Vyhledat interkomy v síti", "LAN Intercom Discovery"),
                 style = MaterialTheme.typography.titleMedium,
                 fontSize = 15.sp,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -488,12 +483,12 @@ fun IntercomSettingsTab(
               modifier = Modifier.heightIn(min = 48.dp).testTag("intercom_scan_lan_button"),
             ) {
               if (isScanning) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.onAccent)
               } else {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.onAccent, modifier = Modifier.size(16.dp))
               }
               Spacer(Modifier.width(5.dp))
-              Text(tr(lang, "Hledat", "Scan"), color = Color.White, fontWeight = FontWeight.Bold)
+              Text(tr(lang, "Hledat", "Scan"), color = palette.onAccent, fontWeight = FontWeight.Bold)
             }
           }
 
@@ -514,7 +509,7 @@ fun IntercomSettingsTab(
                   "No other panels found on Wi-Fi yet. Ensure Intercom is enabled on target panels.",
                 ),
               style = MaterialTheme.typography.labelSmall,
-              color = DashTextSecondary,
+              color = palette.textSecondary,
             )
           } else {
             discoveredPeers.forEach { peer ->
@@ -532,13 +527,13 @@ fun IntercomSettingsTab(
                   modifier =
                     Modifier.size(10.dp)
                       .clip(CircleShape)
-                      .background(if (!peer.isDnd) LiveEmerald else OfflineRed)
+                      .background(if (!peer.isDnd) palette.statusSuccess else palette.statusDanger)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
                     text = peer.name,
                     style = MaterialTheme.typography.labelLarge,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -547,18 +542,18 @@ fun IntercomSettingsTab(
                     text = "${peer.ipAddress}:${peer.port}",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 10.sp,
-                    color = DashTextSecondary,
+                    color = palette.textSecondary,
                   )
                 }
                 if (peer.isPaired) {
                   Text(
                     text = tr(lang, "Spárováno", "Paired"),
                     style = MaterialTheme.typography.labelSmall,
-                    color = LiveEmerald,
+                    color = palette.statusSuccess,
                     fontWeight = FontWeight.Bold,
                     modifier =
                       Modifier.clip(RoundedCornerShape(6.dp))
-                        .background(LiveEmerald.copy(alpha = 0.16f))
+                        .background(palette.statusSuccess.copy(alpha = 0.16f))
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                   )
                 } else {
@@ -571,9 +566,9 @@ fun IntercomSettingsTab(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier.heightIn(min = 48.dp).testTag("intercom_pair_peer_${peer.deviceId}"),
                   ) {
-                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(15.dp), tint = palette.accentBright)
                     Spacer(Modifier.width(4.dp))
-                    Text(tr(lang, "Spárovat", "Pair"), fontWeight = FontWeight.Bold)
+                    Text(tr(lang, "Spárovat", "Pair"), fontWeight = FontWeight.Bold, color = palette.textPrimary)
                   }
                 }
               }
@@ -600,7 +595,7 @@ fun IntercomSettingsTab(
               ),
             style = MaterialTheme.typography.titleMedium,
             fontSize = 15.sp,
-            color = DashTextPrimary,
+            color = palette.textPrimary,
             fontWeight = FontWeight.Bold,
           )
 
@@ -609,7 +604,7 @@ fun IntercomSettingsTab(
             Text(
               text = tr(lang, "Zatím žádná spárovaná zařízení.", "No paired devices yet."),
               style = MaterialTheme.typography.labelSmall,
-              color = DashTextSecondary,
+              color = palette.textSecondary,
             )
           } else {
             ordered.forEachIndexed { idx, contact ->
@@ -629,13 +624,13 @@ fun IntercomSettingsTab(
                   modifier =
                     Modifier.size(10.dp)
                       .clip(CircleShape)
-                      .background(if (isGreen) LiveEmerald else OfflineRed)
+                      .background(if (isGreen) palette.statusSuccess else palette.statusDanger)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
                     text = "${idx + 1}. ${contact.name}",
                     style = MaterialTheme.typography.labelLarge,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -644,7 +639,7 @@ fun IntercomSettingsTab(
                     text = contact.ipAddress,
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 10.sp,
-                    color = DashTextSecondary,
+                    color = palette.textSecondary,
                   )
                 }
                 IconButton(
@@ -658,7 +653,7 @@ fun IntercomSettingsTab(
                   Icon(
                     Icons.Rounded.ArrowUpward,
                     contentDescription = tr(lang, "Posunout výš", "Move up"),
-                    tint = if (idx > 0) DashTextPrimary else DashTextSecondary.copy(alpha = 0.35f),
+                    tint = if (idx > 0) palette.textPrimary else palette.textSecondary.copy(alpha = 0.35f),
                   )
                 }
                 IconButton(
@@ -672,7 +667,7 @@ fun IntercomSettingsTab(
                   Icon(
                     Icons.Rounded.ArrowDownward,
                     contentDescription = tr(lang, "Posunout níž", "Move down"),
-                    tint = if (idx < ordered.lastIndex) DashTextPrimary else DashTextSecondary.copy(alpha = 0.35f),
+                    tint = if (idx < ordered.lastIndex) palette.textPrimary else palette.textSecondary.copy(alpha = 0.35f),
                   )
                 }
                 IconButton(
@@ -685,7 +680,7 @@ fun IntercomSettingsTab(
                   Icon(
                     Icons.Rounded.Delete,
                     contentDescription = tr(lang, "Odebrat", "Remove"),
-                    tint = OfflineRed,
+                    tint = palette.statusDanger,
                   )
                 }
               }
@@ -713,12 +708,12 @@ fun IntercomSettingsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              Icon(Icons.Rounded.DoNotDisturbOn, contentDescription = null, tint = OfflineRed, modifier = Modifier.size(17.dp))
+              Icon(Icons.Rounded.DoNotDisturbOn, contentDescription = null, tint = palette.statusDanger, modifier = Modifier.size(17.dp))
               Text(
                 text = tr(lang, "Trvání režimu Nerušit", "Do Not Disturb Duration"),
                 style = MaterialTheme.typography.titleMedium,
                 fontSize = 15.sp,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
               )
             }
@@ -753,13 +748,13 @@ fun IntercomSettingsTab(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Text("10 min", style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
-            Text(tr(lang, "6 hod", "6 h"), style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
-            Text(tr(lang, "12 hod", "12 h"), style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
+            Text("10 min", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+            Text(tr(lang, "6 hod", "6 h"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+            Text(tr(lang, "12 hod", "12 h"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
             Text("∞", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.accentBright)
           }
 
-          HorizontalDivider(color = DashSurfaceBorder)
+          HorizontalDivider(color = palette.surfaceBorder)
 
           Row(
             modifier =
@@ -777,12 +772,12 @@ fun IntercomSettingsTab(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               modifier = Modifier.weight(1f),
             ) {
-              Icon(Icons.Rounded.Call, contentDescription = null, tint = LiveEmerald, modifier = Modifier.size(18.dp))
+              Icon(Icons.Rounded.Call, contentDescription = null, tint = palette.statusSuccess, modifier = Modifier.size(18.dp))
               Column {
                 Text(
                   text = tr(lang, "Automatické přijetí hovoru", "Auto-Answer Incoming Calls"),
                   style = MaterialTheme.typography.labelLarge,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                   fontWeight = FontWeight.Bold,
                 )
                 Text(
@@ -793,7 +788,7 @@ fun IntercomSettingsTab(
                       "Immediately connects calls from paired intercoms without tapping",
                     ),
                   style = MaterialTheme.typography.labelSmall,
-                  color = DashTextSecondary,
+                  color = palette.textSecondary,
                 )
               }
             }
@@ -803,7 +798,7 @@ fun IntercomSettingsTab(
                 onUserActivity()
                 onToggleAutoAnswer(it)
               },
-              colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = LiveEmerald),
+              colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.statusSuccess),
               modifier = Modifier.testTag("intercom_auto_answer_switch"),
             )
           }
@@ -825,7 +820,7 @@ fun IntercomSettingsTab(
               text = tr(lang, "Příjemný vyzváněcí tón", "Pleasant Ringtone"),
               style = MaterialTheme.typography.titleMedium,
               fontSize = 15.sp,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
               fontWeight = FontWeight.Bold,
             )
           }
@@ -861,14 +856,14 @@ fun IntercomSettingsTab(
                 Text(
                   text = preset.labelFor(lang),
                   style = MaterialTheme.typography.labelLarge,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                   fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                   maxLines = 1,
                 )
                 Text(
                   text = preset.subtitleFor(lang),
                   style = MaterialTheme.typography.labelSmall,
-                  color = DashTextSecondary,
+                  color = palette.textSecondary,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -889,7 +884,7 @@ fun IntercomSettingsTab(
             }
           }
 
-          HorizontalDivider(color = DashSurfaceBorder)
+          HorizontalDivider(color = palette.surfaceBorder)
 
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -901,7 +896,7 @@ fun IntercomSettingsTab(
               Text(
                 text = tr(lang, "Hlasitost vyzvánění", "Ringtone Volume"),
                 style = MaterialTheme.typography.titleSmall,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
               )
             }
@@ -953,6 +948,7 @@ fun IntercomSettingsTab(
   pairingTargetPeer?.let { target ->
     PairWithPasswordDialog(
       peer = target,
+      onPauseInactivityTimer = onPauseInactivityTimer,
       onDismiss = { pairingTargetPeer = null },
       onConfirmPair = { enteredPassword, setBusy, setError ->
         setBusy(true)
@@ -973,9 +969,14 @@ fun IntercomSettingsTab(
 @Composable
 private fun PairWithPasswordDialog(
   peer: DiscoveredIntercomPeer,
+  onPauseInactivityTimer: (String, Boolean) -> Unit,
   onDismiss: () -> Unit,
   onConfirmPair: (String, (Boolean) -> Unit, (String) -> Unit) -> Unit,
 ) {
+  DisposableEffect(peer.deviceId) {
+    onPauseInactivityTimer("intercom_pair_dialog", true)
+    onDispose { onPauseInactivityTimer("intercom_pair_dialog", false) }
+  }
   val palette = LocalDashPalette.current
   val lang = LocalAppLanguage.current
   var password by remember { mutableStateOf("") }
@@ -997,7 +998,7 @@ private fun PairWithPasswordDialog(
         text = tr(lang, "Spárovat s ${peer.name}", "Pair with ${peer.name}"),
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
-        color = DashTextPrimary,
+        color = palette.textPrimary,
       )
       Text(
         text =
@@ -1007,7 +1008,7 @@ private fun PairWithPasswordDialog(
             "Enter the pairing password configured on ${peer.name} (${peer.ipAddress}).",
           ),
         style = MaterialTheme.typography.bodySmall,
-        color = DashTextSecondary,
+        color = palette.textSecondary,
       )
       OutlinedTextField(
         value = password,
@@ -1020,22 +1021,25 @@ private fun PairWithPasswordDialog(
         visualTransformation = PasswordVisualTransformation(),
         colors =
           OutlinedTextFieldDefaults.colors(
-            focusedTextColor = DashTextPrimary,
-            unfocusedTextColor = DashTextPrimary,
+            focusedTextColor = palette.textPrimary,
+            unfocusedTextColor = palette.textPrimary,
             focusedBorderColor = palette.accentBright,
             unfocusedBorderColor = palette.surfaceBorder,
+            focusedLabelColor = palette.accentBright,
+            unfocusedLabelColor = palette.textSecondary,
+            cursorColor = palette.accentBright,
           ),
         modifier = Modifier.fillMaxWidth().testTag("intercom_pair_dialog_password"),
       )
       if (!errorText.isNullOrBlank()) {
-        Text(text = errorText!!, style = MaterialTheme.typography.labelSmall, color = OfflineRed)
+        Text(text = errorText!!, style = MaterialTheme.typography.labelSmall, color = palette.statusDanger)
       }
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
       ) {
         TextButton(onClick = onDismiss, enabled = !isBusy, modifier = Modifier.heightIn(min = 48.dp)) {
-          Text(tr(lang, "Zrušit", "Cancel"))
+          Text(tr(lang, "Zrušit", "Cancel"), color = palette.textSecondary)
         }
         Spacer(Modifier.width(8.dp))
         Button(
@@ -1043,7 +1047,7 @@ private fun PairWithPasswordDialog(
             onConfirmPair(password, { isBusy = it }, { errorText = it })
           },
           enabled = !isBusy && password.isNotBlank(),
-          colors = ButtonDefaults.buttonColors(containerColor = LiveEmerald),
+          colors = ButtonDefaults.buttonColors(containerColor = palette.statusSuccess),
           modifier = Modifier.heightIn(min = 48.dp).testTag("intercom_pair_dialog_confirm"),
         ) {
           if (isBusy) {

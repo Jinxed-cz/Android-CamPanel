@@ -55,14 +55,8 @@ import androidx.compose.ui.unit.sp
 import com.example.model.ActiveRadioStation
 import com.example.model.RadioStation
 import com.example.model.RadioUiState
-import com.example.ui.theme.DashTextMuted
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 
 /**
@@ -148,13 +142,13 @@ fun OnlineRadioPanel(
               if (radioState.isBluetoothConnected) Icons.Rounded.BluetoothAudio
               else Icons.Rounded.VolumeUp,
             contentDescription = radioState.outputDeviceName,
-            tint = if (radioState.isBluetoothConnected) palette.accentBright else DashTextMuted,
+            tint = if (radioState.isBluetoothConnected) palette.accentBright else palette.textMuted,
             modifier = Modifier.size(12.dp),
           )
           Text(
             text = if (radioState.isBluetoothConnected) "BT" else "${radioState.volumePercent}%",
             style = MaterialTheme.typography.labelSmall,
-            color = if (radioState.isBluetoothConnected) palette.accentBright else DashTextSecondary,
+            color = if (radioState.isBluetoothConnected) palette.accentBright else palette.textSecondary,
             fontSize = 9.sp,
           )
         }
@@ -176,7 +170,7 @@ fun OnlineRadioPanel(
             Icon(
               imageVector = Icons.Rounded.Radio,
               contentDescription = tr(lang, "Vybrat rozhlasovou stanici", "Select radio station"),
-              tint = accentColor,
+              tint = if (palette.isLight) palette.textPrimary else accentColor,
               modifier = Modifier.size(iconBadgeSize * 0.54f),
             )
           }
@@ -184,7 +178,7 @@ fun OnlineRadioPanel(
           Text(
             text = station.displayName,
             style = MaterialTheme.typography.titleMedium,
-            color = DashTextPrimary,
+            color = palette.textPrimary,
             fontWeight = FontWeight.Bold,
             fontSize = titleSp,
             maxLines = 1,
@@ -205,9 +199,9 @@ fun OnlineRadioPanel(
             style = MaterialTheme.typography.labelSmall,
             color =
               when {
-                radioState.errorMessage != null -> OfflineRed
-                radioState.isPlaying -> LiveEmerald
-                else -> DashTextMuted
+                radioState.errorMessage != null -> palette.statusDanger
+                radioState.isPlaying -> palette.statusSuccess
+                else -> palette.textMuted
               },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -251,7 +245,7 @@ fun OnlineRadioPanel(
           Icon(
             imageVector = Icons.Rounded.Remove,
             contentDescription = tr(lang, "Snížit hlasitost", "Volume down"),
-            tint = DashTextPrimary,
+            tint = palette.textPrimary,
             modifier = Modifier.size(if (isCompactWidth) 18.dp else 20.dp),
           )
         }
@@ -263,22 +257,23 @@ fun OnlineRadioPanel(
             Modifier.weight(if (isCompactWidth) 1.3f else 1f)
               .height(48.dp)
               .clip(RoundedCornerShape(8.dp))
-              .background(if (isActive) OfflineRed else palette.accent)
+              .background(if (isActive) palette.statusDanger else palette.accent)
               .clickable(onClick = onTogglePlayStop)
               .testTag("radio_play_stop_button"),
           contentAlignment = Alignment.Center,
         ) {
+          val playContentTint = if (isActive) Color.White else palette.onAccent
           if (radioState.isBuffering) {
             CircularProgressIndicator(
               modifier = Modifier.size(20.dp),
-              color = Color.White,
+              color = playContentTint,
               strokeWidth = 2.5.dp,
             )
           } else {
             Icon(
               imageVector = if (isActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
               contentDescription = if (isActive) "Stop" else "Play",
-              tint = Color.White,
+              tint = playContentTint,
               modifier = Modifier.size(if (isCompactWidth) 22.dp else 26.dp),
             )
           }
@@ -298,7 +293,7 @@ fun OnlineRadioPanel(
           Icon(
             imageVector = Icons.Rounded.Add,
             contentDescription = tr(lang, "Zvýšit hlasitost", "Volume up"),
-            tint = DashTextPrimary,
+            tint = palette.textPrimary,
             modifier = Modifier.size(if (isCompactWidth) 18.dp else 20.dp),
           )
         }
@@ -335,7 +330,7 @@ private fun StationPickerDialog(
       Text(
         text = tr(lang, "Výběr online rádia", "Select Online Radio"),
         style = MaterialTheme.typography.titleMedium,
-        color = DashTextPrimary,
+        color = palette.textPrimary,
       )
     },
     text = {
@@ -381,7 +376,7 @@ private fun StationPickerDialog(
                 Text(
                   text = station.shortTag,
                   style = MaterialTheme.typography.labelSmall,
-                  color = accent,
+                  color = if (palette.isLight) palette.textPrimary else accent,
                   fontWeight = FontWeight.Bold,
                   maxLines = 1,
                 )
@@ -395,14 +390,14 @@ private fun StationPickerDialog(
                     Icon(
                       imageVector = Icons.Rounded.Star,
                       contentDescription = tr(lang, "Oblíbené", "Favorite"),
-                      tint = TempAmber,
+                      tint = palette.statusWarning,
                       modifier = Modifier.size(13.dp),
                     )
                   }
                   Text(
                     text = station.displayName,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -412,7 +407,7 @@ private fun StationPickerDialog(
                   Text(
                     text = station.subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = DashTextSecondary,
+                    color = palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -423,7 +418,7 @@ private fun StationPickerDialog(
               Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = tr(lang, "Vybráno", "Selected"),
-                tint = accent,
+                tint = if (palette.isLight) palette.accentBright else accent,
                 modifier = Modifier.size(20.dp),
               )
             }
@@ -434,7 +429,7 @@ private fun StationPickerDialog(
     confirmButton = {},
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text(tr(lang, "Zavřít", "Close"), color = DashTextSecondary)
+        Text(tr(lang, "Zavřít", "Close"), color = palette.textSecondary)
       }
     },
   )

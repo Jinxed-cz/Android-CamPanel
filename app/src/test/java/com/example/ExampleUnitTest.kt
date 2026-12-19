@@ -1164,5 +1164,96 @@ class ExampleUnitTest {
     assertTrue(helper.shouldAttemptAutoWindowLaunch(appCurrentlyInForeground = false, hasOverlayExemption = true, isAutoAnsweredCall = false))
     assertFalse(helper.shouldAttemptAutoWindowLaunch(appCurrentlyInForeground = false, hasOverlayExemption = false, isAutoAnsweredCall = false))
   }
+
+  @Test
+  fun cameraDiscoveryManager_parsesAtypicalIpsCidrAndRanges() {
+    val parsed =
+      com.example.data.NetworkCameraDiscoveryManager.parseCustomIpOrSubnetTargets(
+        "10.88.14.37, 172.16.9.20-23; 192.168.45.0/30 10.200.5",
+      )
+    assertTrue("10.88.14.37" in parsed)
+    assertTrue("172.16.9.20" in parsed)
+    assertTrue("172.16.9.23" in parsed)
+    assertFalse("172.16.9.24" in parsed)
+    assertTrue("192.168.45.1" in parsed)
+    assertTrue("192.168.45.2" in parsed)
+    assertTrue("10.200.5.1" in parsed)
+    assertTrue("10.200.5.254" in parsed)
+    assertTrue(com.example.data.NetworkCameraDiscoveryManager.parseCustomIpOrSubnetTargets("  ").isEmpty())
+  }
+
+  @Test
+  fun lightThemesAndWidgetThemeMode_resolveHighContrastLightPalettes() {
+    val beigePalette =
+      com.example.ui.theme.resolveDashPalette(com.example.model.AppColorSchemePreset.WARM_BEIGE_LIGHT)
+    val brownPalette =
+      com.example.ui.theme.resolveDashPalette(com.example.model.AppColorSchemePreset.WARM_BROWN_LIGHT)
+    val coffeePalette =
+      com.example.ui.theme.resolveDashPalette(com.example.model.AppColorSchemePreset.CREAM_COFFEE_LIGHT)
+    val cobaltPalette =
+      com.example.ui.theme.resolveDashPalette(com.example.model.AppColorSchemePreset.COBALT_DARK)
+
+    assertTrue(beigePalette.isLight)
+    assertTrue(brownPalette.isLight)
+    assertTrue(coffeePalette.isLight)
+    assertFalse(cobaltPalette.isLight)
+    assertTrue(beigePalette.textPrimary != beigePalette.background)
+    assertTrue(brownPalette.textPrimary != brownPalette.background)
+
+    assertTrue(
+      com.example.model.WidgetThemeMode.FOLLOW_APP.resolveUseLightTheme(
+        com.example.model.AppColorSchemePreset.WARM_BROWN_LIGHT,
+      ),
+    )
+    assertEquals(
+      com.example.model.WidgetThemeMode.LIGHT_WHITE,
+      com.example.model.WidgetThemeMode.FOLLOW_APP.resolveEffectiveMode(
+        com.example.model.AppColorSchemePreset.CREAM_COFFEE_LIGHT,
+      ),
+    )
+    assertEquals(
+      com.example.model.WidgetThemeMode.LIGHT_BROWN,
+      com.example.model.WidgetThemeMode.FOLLOW_APP.resolveEffectiveMode(
+        com.example.model.AppColorSchemePreset.WARM_BROWN_LIGHT,
+      ),
+    )
+    assertFalse(
+      com.example.model.WidgetThemeMode.FOLLOW_APP.resolveUseLightTheme(
+        com.example.model.AppColorSchemePreset.COBALT_DARK,
+      ),
+    )
+    assertTrue(
+      com.example.model.WidgetThemeMode.LIGHT_BEIGE.resolveUseLightTheme(
+        com.example.model.AppColorSchemePreset.COBALT_DARK,
+      ),
+    )
+    assertFalse(
+      com.example.model.WidgetThemeMode.DARK.resolveUseLightTheme(
+        com.example.model.AppColorSchemePreset.WARM_BEIGE_LIGHT,
+      ),
+    )
+
+    // Weather graph palette adapts background & contrast when app uses light white/beige/brown theme
+    val lightWeatherPalette =
+      com.example.ui.theme.resolveWeatherGraphPalette(
+        com.example.model.WeatherColorThemePreset.CLASSIC_ALADIN,
+        beigePalette,
+      )
+    val darkWeatherPalette =
+      com.example.ui.theme.resolveWeatherGraphPalette(
+        com.example.model.WeatherColorThemePreset.CLASSIC_ALADIN,
+        cobaltPalette,
+      )
+    assertEquals(beigePalette.background, lightWeatherPalette.chartBackground)
+    assertTrue(lightWeatherPalette.chartBackground != darkWeatherPalette.chartBackground)
+
+    // Widget theme palettes resolve White / Beige / Brown drawables cleanly
+    val whiteW = com.example.widget.WidgetThemePalette.resolve(com.example.model.WidgetThemeMode.LIGHT_WHITE)
+    val beigeW = com.example.widget.WidgetThemePalette.resolve(com.example.model.WidgetThemeMode.LIGHT_BEIGE)
+    val brownW = com.example.widget.WidgetThemePalette.resolve(com.example.model.WidgetThemeMode.LIGHT_BROWN)
+    assertTrue(whiteW.isLight && beigeW.isLight && brownW.isLight)
+    assertTrue(whiteW.cardBgRes != beigeW.cardBgRes && beigeW.cardBgRes != brownW.cardBgRes)
+  }
+
 }
 

@@ -63,13 +63,8 @@ import com.example.model.RadarMapThemeMode
 import com.example.model.WeatherLocation
 import com.example.model.WeatherRadarData
 import com.example.model.WeatherRadarUiState
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.RainCyan
 import com.example.ui.theme.tr
 import java.time.Instant
 import java.time.ZoneId
@@ -147,12 +142,12 @@ fun WeatherRadarMapPanel(
   val mapBackdropColor = if (isLightMap) Color(0xFFE8ECEF) else Color(0xFF0A1220)
   val topScrimColor = if (isLightMap) Color(0xFFF8FAFC).copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.78f)
   val bottomScrimColor = if (isLightMap) Color(0xFFF8FAFC).copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.82f)
-  val headerTitleColor = if (isLightMap) Color(0xFF0F172A) else DashTextPrimary
-  val secondaryChromeColor = if (isLightMap) Color(0xFF334155) else DashTextSecondary
+  val headerTitleColor = if (isLightMap) Color(0xFF0F172A) else Color(0xFFF1F5F9)
+  val secondaryChromeColor = if (isLightMap) Color(0xFF334155) else Color(0xFFCBD5E1)
   val timeChipBgColor = if (isLightMap) Color(0xFF0F172A).copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.55f)
-  val radarHeaderIconTint = if (isLightMap) Color(0xFF0284C7) else RainCyan
-  val liveTimestampColor = if (isLightMap) Color(0xFF4ADE80) else LiveEmerald
-  val offlineBadgeColor = if (isLightMap) Color(0xFFDC2626) else OfflineRed
+  val radarHeaderIconTint = if (isLightMap) Color(0xFF0284C7) else Color(0xFF38BDF8)
+  val liveTimestampColor = if (isLightMap) Color(0xFF4ADE80) else Color(0xFF10B981)
+  val offlineBadgeColor = if (isLightMap) Color(0xFFDC2626) else Color(0xFFEF4444)
 
   BoxWithConstraints(
     modifier =
@@ -310,7 +305,7 @@ fun WeatherRadarMapPanel(
             text = if (isCompactHeader) timeLabel else "${tr(lang, "Radar", "Radar")} $timeLabel",
             style = MaterialTheme.typography.labelSmall,
             fontSize = 10.sp,
-            color = if (readyData != null) liveTimestampColor else DashTextSecondary,
+            color = if (readyData != null) liveTimestampColor else Color(0xFFCBD5E1),
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
           )

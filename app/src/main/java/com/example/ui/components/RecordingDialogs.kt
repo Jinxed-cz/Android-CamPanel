@@ -101,18 +101,8 @@ import com.example.model.RecordingRetentionPolicy
 import com.example.model.RecordingStorageLocation
 import com.example.model.RecordingStorageSettings
 import com.example.model.RecordingStorageStats
-import com.example.ui.theme.DashSurface
-import com.example.ui.theme.DashSurfaceBorder
-import com.example.ui.theme.DashSurfaceElevated
-import com.example.ui.theme.DashTextMuted
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.MenuBlue
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 import java.time.Instant
 import java.time.LocalDateTime
@@ -135,10 +125,15 @@ fun RecordingArchiveDialog(
   onRefreshRecordings: () -> Unit,
   onDeleteSegment: (RecordedSegmentInfo) -> Unit,
   onClearCameraRecordings: (Int) -> Unit,
+  onPauseInactivityTimer: (String, Boolean) -> Unit = { _, _ -> },
   onDismiss: () -> Unit,
 ) {
   val lang = LocalAppLanguage.current
   val palette = LocalDashPalette.current
+  DisposableEffect(Unit) {
+    onPauseInactivityTimer("recording_archive_dialog", true)
+    onDispose { onPauseInactivityTimer("recording_archive_dialog", false) }
+  }
   var filterSlotIndex by remember { mutableIntStateOf(-1) } // -1 = all
   var activePlaybackSegment by remember { mutableStateOf<RecordedSegmentInfo?>(null) }
   var pendingStorageLocation by remember { mutableStateOf<RecordingStorageLocation?>(null) }
@@ -185,8 +180,8 @@ fun RecordingArchiveDialog(
           }
           .testTag("recording_archive_dialog"),
       shape = RoundedCornerShape(16.dp),
-      color = DashSurface,
-      border = BorderStroke(1.dp, DashSurfaceBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.surfaceBorder),
     ) {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isNarrow = maxWidth < 620.dp
@@ -211,7 +206,7 @@ fun RecordingArchiveDialog(
                 Text(
                   text = tr(lang, "Místo ukládání záznamů", "Recording Storage Location"),
                   style = MaterialTheme.typography.titleMedium,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -220,7 +215,7 @@ fun RecordingArchiveDialog(
                     "${tr(lang, "Využito", "Used")}: ${RecordingRetentionPolicy.formatBytes(storageStats.usedByAppBytes)} · " +
                       "${tr(lang, "Volné místo", "Free space")}: ${RecordingRetentionPolicy.formatBytes(storageStats.availableFreeBytes)}",
                   style = MaterialTheme.typography.labelSmall,
-                  color = DashTextSecondary,
+                  color = palette.textSecondary,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -243,14 +238,18 @@ fun RecordingArchiveDialog(
               }
               Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = palette.accent,
+                    contentColor = palette.onAccent,
+                  ),
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 modifier = Modifier.height(48.dp).testTag("close_recording_archive_button"),
               ) {
-                Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Close, contentDescription = null, tint = palette.onAccent, modifier = Modifier.size(16.dp))
                 if (!isNarrow) {
                   Spacer(Modifier.width(6.dp))
-                  Text(tr(lang, "Zavřít", "Close"), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                  Text(tr(lang, "Zavřít", "Close"), color = palette.onAccent, style = MaterialTheme.typography.labelMedium)
                 }
               }
             }
@@ -262,8 +261,8 @@ fun RecordingArchiveDialog(
               modifier =
                 modifier
                   .clip(RoundedCornerShape(10.dp))
-                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .background(palette.surfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
                   .padding(10.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -275,7 +274,7 @@ fun RecordingArchiveDialog(
               Text(
                 text = tr(lang, "Kam ukládat záznamy", "Recording storage path"),
                 style = MaterialTheme.typography.labelLarge,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.SemiBold,
               )
             }
@@ -294,10 +293,10 @@ fun RecordingArchiveDialog(
                   Modifier.fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) palette.accent.copy(alpha = 0.28f) else DashSurface)
+                    .background(if (isSelected) palette.accent.copy(alpha = 0.16f) else palette.surface)
                     .border(
                       1.dp,
-                      if (isSelected) palette.accentBright else DashSurfaceBorder,
+                      if (isSelected) palette.accentBright else palette.surfaceBorder,
                       RoundedCornerShape(8.dp),
                     )
                     .clickable {
@@ -314,7 +313,7 @@ fun RecordingArchiveDialog(
                   Text(
                     text = loc.labelFor(lang),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -332,9 +331,9 @@ fun RecordingArchiveDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color =
                       when {
-                        isSelected -> LiveEmerald
-                        isSdOption && !storageStats.hasSdCard -> DashTextMuted
-                        else -> DashTextSecondary
+                        isSelected -> palette.statusSuccess
+                        isSdOption && !storageStats.hasSdCard -> palette.textMuted
+                        else -> palette.textSecondary
                       },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -361,10 +360,10 @@ fun RecordingArchiveDialog(
               modifier =
                 Modifier.fillMaxWidth()
                   .clip(RoundedCornerShape(8.dp))
-                  .background(DashSurface)
+                  .background(palette.surface)
                   .border(
                     1.dp,
-                    if (storageSettings.isFolderConfigured) DashSurfaceBorder else TempAmber.copy(alpha = 0.55f),
+                    if (storageSettings.isFolderConfigured) palette.surfaceBorder else palette.statusWarning.copy(alpha = 0.55f),
                     RoundedCornerShape(8.dp),
                   )
                   .padding(8.dp),
@@ -381,7 +380,7 @@ fun RecordingArchiveDialog(
                     )
                   },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (storageSettings.isFolderConfigured) DashTextSecondary else TempAmber,
+                color = if (storageSettings.isFolderConfigured) palette.textSecondary else palette.statusWarning,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -395,8 +394,8 @@ fun RecordingArchiveDialog(
               modifier =
                 modifier
                   .clip(RoundedCornerShape(10.dp))
-                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .background(palette.surfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
                   .padding(10.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -415,7 +414,7 @@ fun RecordingArchiveDialog(
                   colors =
                     FilterChipDefaults.filterChipColors(
                       selectedContainerColor = palette.accent,
-                      selectedLabelColor = Color.White,
+                      selectedLabelColor = palette.onAccent,
                     ),
                 )
                 (0..3).forEach { idx ->
@@ -430,7 +429,7 @@ fun RecordingArchiveDialog(
                     colors =
                       FilterChipDefaults.filterChipColors(
                         selectedContainerColor = palette.accent,
-                        selectedLabelColor = Color.White,
+                        selectedLabelColor = palette.onAccent,
                       ),
                   )
                 }
@@ -444,9 +443,9 @@ fun RecordingArchiveDialog(
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.height(40.dp).testTag("clear_camera_recordings_button"),
                   ) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = OfflineRed, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = palette.statusDanger, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(tr(lang, "Smazat vše", "Clear"), style = MaterialTheme.typography.labelSmall, color = OfflineRed)
+                    Text(tr(lang, "Smazat vše", "Clear"), style = MaterialTheme.typography.labelSmall, color = palette.statusDanger)
                   }
                 }
               }
@@ -462,10 +461,10 @@ fun RecordingArchiveDialog(
                   modifier =
                     Modifier.fillMaxWidth()
                       .clip(RoundedCornerShape(8.dp))
-                      .background(DashSurface)
+                      .background(palette.surface)
                       .border(
                         1.dp,
-                        if (segment.isCurrentlyRecording) OfflineRed.copy(alpha = 0.65f) else DashSurfaceBorder,
+                        if (segment.isCurrentlyRecording) palette.statusDanger.copy(alpha = 0.65f) else palette.surfaceBorder,
                         RoundedCornerShape(8.dp),
                       )
                       .clickable(enabled = !segment.isCurrentlyRecording) {
@@ -479,13 +478,13 @@ fun RecordingArchiveDialog(
                   Box(
                     modifier =
                       Modifier.clip(RoundedCornerShape(6.dp))
-                        .background(if (isMotion) TempAmber.copy(alpha = 0.2f) else palette.accent.copy(alpha = 0.22f))
+                        .background(if (isMotion) palette.statusWarning.copy(alpha = 0.2f) else palette.accent.copy(alpha = 0.22f))
                         .padding(horizontal = 7.dp, vertical = 4.dp),
                   ) {
                     Text(
                       text = "K${segment.slotIndex + 1}",
                       style = MaterialTheme.typography.labelMedium,
-                      color = if (isMotion) TempAmber else palette.accentBright,
+                      color = if (isMotion) palette.statusWarning else palette.accentBright,
                       fontWeight = FontWeight.Bold,
                     )
                   }
@@ -498,7 +497,7 @@ fun RecordingArchiveDialog(
                       Text(
                         text = "$camName · $dateText",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = DashTextPrimary,
+                        color = palette.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -509,7 +508,7 @@ fun RecordingArchiveDialog(
                           text = "LIVE REC",
                           style = MaterialTheme.typography.labelSmall,
                           fontSize = 10.sp,
-                          color = OfflineRed,
+                          color = palette.statusDanger,
                           fontWeight = FontWeight.Bold,
                         )
                       }
@@ -527,7 +526,7 @@ fun RecordingArchiveDialog(
                           append(RecordingRetentionPolicy.formatBytes(segment.sizeBytes))
                         },
                       style = MaterialTheme.typography.labelSmall,
-                      color = DashTextSecondary,
+                      color = palette.textSecondary,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
@@ -543,7 +542,7 @@ fun RecordingArchiveDialog(
                     Icon(
                       imageVector = Icons.Rounded.PlayArrow,
                       contentDescription = tr(lang, "Přehrát záznam", "Play recording"),
-                      tint = if (segment.isCurrentlyRecording) DashTextMuted else LiveEmerald,
+                      tint = if (segment.isCurrentlyRecording) palette.textMuted else palette.statusSuccess,
                     )
                   }
 
@@ -557,7 +556,7 @@ fun RecordingArchiveDialog(
                     Icon(
                       imageVector = Icons.Rounded.Delete,
                       contentDescription = tr(lang, "Smazat záznam", "Delete recording"),
-                      tint = if (segment.isCurrentlyRecording) DashTextMuted else OfflineRed,
+                      tint = if (segment.isCurrentlyRecording) palette.textMuted else palette.statusDanger,
                     )
                   }
                 }
@@ -572,14 +571,14 @@ fun RecordingArchiveDialog(
                     Icon(
                       imageVector = Icons.Rounded.VideoLibrary,
                       contentDescription = null,
-                      tint = DashTextMuted,
+                      tint = palette.textMuted,
                       modifier = Modifier.size(34.dp),
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                       text = tr(lang, "Zatím nejsou uloženy žádné záznamy", "No recorded video segments yet"),
                       style = MaterialTheme.typography.bodyMedium,
-                      color = DashTextSecondary,
+                      color = palette.textSecondary,
                     )
                     Text(
                       text =
@@ -589,7 +588,7 @@ fun RecordingArchiveDialog(
                           "Enable recording inside an individual camera's settings",
                         ),
                       style = MaterialTheme.typography.labelSmall,
-                      color = DashTextMuted,
+                      color = palette.textMuted,
                     )
                   }
                 }
@@ -696,7 +695,7 @@ private fun RecordedVideoPlayerDialog(
         Row(
           modifier =
             Modifier.fillMaxWidth()
-              .background(DashSurface)
+              .background(palette.surface)
               .padding(horizontal = 12.dp, vertical = 6.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -705,20 +704,20 @@ private fun RecordedVideoPlayerDialog(
             Text(
               text = segment.fileName,
               style = MaterialTheme.typography.titleSmall,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
             Text(
               text = "${formatSegmentTimestamp(segment.createdAtMs)} · ${RecordingRetentionPolicy.formatBytes(segment.sizeBytes)}",
               style = MaterialTheme.typography.labelSmall,
-              color = DashTextSecondary,
+              color = palette.textSecondary,
             )
           }
           TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = null, tint = DashTextPrimary)
+            Icon(Icons.Rounded.Close, contentDescription = null, tint = palette.textPrimary)
             Spacer(Modifier.width(4.dp))
-            Text(tr(lang, "Zavřít", "Close"), color = DashTextPrimary)
+            Text(tr(lang, "Zavřít", "Close"), color = palette.textPrimary)
           }
         }
 
@@ -767,11 +766,16 @@ fun CameraRecordingSubmenuDialog(
   initialMotionDurationMinutes: Int,
   onUserActivity: () -> Unit,
   onConfirm: (Boolean, RecordingMode, RecordingQuality, Int, Int, Int, Int) -> Unit,
+  onPauseInactivityTimer: (String, Boolean) -> Unit = { _, _ -> },
   onDismiss: () -> Unit,
 ) {
   val lang = LocalAppLanguage.current
   val palette = LocalDashPalette.current
   val context = LocalContext.current
+  DisposableEffect(Unit) {
+    onPauseInactivityTimer("camera_recording_submenu", true)
+    onDispose { onPauseInactivityTimer("camera_recording_submenu", false) }
+  }
 
   val notificationPermLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -810,8 +814,8 @@ fun CameraRecordingSubmenuDialog(
           }
           .testTag("camera_recording_submenu_dialog"),
       shape = RoundedCornerShape(16.dp),
-      color = DashSurface,
-      border = BorderStroke(1.dp, DashSurfaceBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.surfaceBorder),
     ) {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isNarrow = maxWidth < 620.dp
@@ -834,7 +838,7 @@ fun CameraRecordingSubmenuDialog(
               Icon(
                 imageVector = Icons.Rounded.FiberManualRecord,
                 contentDescription = null,
-                tint = if (enabled) OfflineRed else DashTextMuted,
+                tint = if (enabled) palette.statusDanger else palette.textMuted,
                 modifier = Modifier.size(18.dp),
               )
               Column {
@@ -843,7 +847,7 @@ fun CameraRecordingSubmenuDialog(
                     "${tr(lang, "Nahrávání", "Recording")} · " +
                       cameraName.ifBlank { "${tr(lang, "Kamera", "Camera")} ${slotIndex + 1}" },
                   style = MaterialTheme.typography.titleMedium,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -855,14 +859,14 @@ fun CameraRecordingSubmenuDialog(
                       "Activation, mode (continuous / motion), quality, max size & retention days",
                     ),
                   style = MaterialTheme.typography.labelSmall,
-                  color = DashTextSecondary,
+                  color = palette.textSecondary,
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
               }
             }
             IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-              Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = DashTextSecondary)
+              Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = palette.textSecondary)
             }
           }
 
@@ -872,8 +876,8 @@ fun CameraRecordingSubmenuDialog(
               modifier =
                 modifier
                   .clip(RoundedCornerShape(10.dp))
-                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .background(palette.surfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
                   .padding(12.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -881,10 +885,10 @@ fun CameraRecordingSubmenuDialog(
               modifier =
                 Modifier.fillMaxWidth()
                   .clip(RoundedCornerShape(8.dp))
-                  .background(DashSurface)
+                  .background(palette.surface)
                   .border(
                     1.dp,
-                    if (enabled) OfflineRed.copy(alpha = 0.65f) else DashSurfaceBorder,
+                    if (enabled) palette.statusDanger.copy(alpha = 0.65f) else palette.surfaceBorder,
                     RoundedCornerShape(8.dp),
                   )
                   .clickable {
@@ -910,7 +914,7 @@ fun CameraRecordingSubmenuDialog(
                 Text(
                   text = tr(lang, "Aktivovat nahrávání (MP4)", "Enable recording (MP4)"),
                   style = MaterialTheme.typography.labelLarge,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                   fontWeight = FontWeight.SemiBold,
                 )
                 Text(
@@ -921,7 +925,7 @@ fun CameraRecordingSubmenuDialog(
                       tr(lang, "Nahrávání je vypnuté", "Recording is turned off")
                     },
                   style = MaterialTheme.typography.labelSmall,
-                  color = if (enabled) LiveEmerald else DashTextSecondary,
+                  color = if (enabled) palette.statusSuccess else palette.textSecondary,
                 )
               }
               Switch(
@@ -943,8 +947,8 @@ fun CameraRecordingSubmenuDialog(
                 modifier = Modifier.testTag("camera_recording_enabled_switch"),
                 colors =
                   SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = OfflineRed,
+                    checkedThumbColor = palette.onAccent,
+                    checkedTrackColor = palette.statusDanger,
                   ),
               )
             }
@@ -952,7 +956,7 @@ fun CameraRecordingSubmenuDialog(
             Text(
               text = tr(lang, "Režim nahrávání", "Recording mode"),
               style = MaterialTheme.typography.labelMedium,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
             )
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -976,8 +980,8 @@ fun CameraRecordingSubmenuDialog(
                   },
                   colors =
                     FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = if (modeOption == RecordingMode.MOTION_EVENTS) TempAmber else palette.accent,
-                      selectedLabelColor = if (modeOption == RecordingMode.MOTION_EVENTS) Color.Black else Color.White,
+                      selectedContainerColor = if (modeOption == RecordingMode.MOTION_EVENTS) palette.statusWarning else palette.accent,
+                      selectedLabelColor = palette.onAccent,
                     ),
                   modifier = Modifier.weight(1f).height(48.dp).testTag("recording_mode_${modeOption.id}"),
                 )
@@ -985,7 +989,7 @@ fun CameraRecordingSubmenuDialog(
             }
 
             if (mode == RecordingMode.MOTION_EVENTS) {
-              HorizontalDivider(color = DashSurfaceBorder)
+              HorizontalDivider(color = palette.surfaceBorder)
 
               Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -995,12 +999,12 @@ fun CameraRecordingSubmenuDialog(
                 Text(
                   text = tr(lang, "Citlivost pohybu", "Motion sensitivity"),
                   style = MaterialTheme.typography.labelMedium,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                 )
                 Text(
                   text = "$motionSensitivity%",
                   style = MaterialTheme.typography.titleSmall,
-                  color = TempAmber,
+                  color = palette.statusWarning,
                   fontWeight = FontWeight.Bold,
                 )
               }
@@ -1013,9 +1017,9 @@ fun CameraRecordingSubmenuDialog(
                 valueRange = 10f..95f,
                 colors =
                   SliderDefaults.colors(
-                    thumbColor = TempAmber,
-                    activeTrackColor = TempAmber,
-                    inactiveTrackColor = DashSurfaceBorder,
+                    thumbColor = palette.statusWarning,
+                    activeTrackColor = palette.statusWarning,
+                    inactiveTrackColor = palette.surfaceBorder,
                   ),
                 modifier = Modifier.fillMaxWidth().testTag("motion_sensitivity_slider"),
               )
@@ -1033,8 +1037,8 @@ fun CameraRecordingSubmenuDialog(
                     label = { Text("$presetSens%", style = MaterialTheme.typography.labelSmall) },
                     colors =
                       FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = TempAmber,
-                        selectedLabelColor = Color.Black,
+                        selectedContainerColor = palette.statusWarning,
+                        selectedLabelColor = palette.onAccent,
                       ),
                   )
                 }
@@ -1043,7 +1047,7 @@ fun CameraRecordingSubmenuDialog(
               Text(
                 text = tr(lang, "Délka záznamu při události", "Clip length on motion event"),
                 style = MaterialTheme.typography.labelMedium,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
               )
               Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1066,8 +1070,8 @@ fun CameraRecordingSubmenuDialog(
                     },
                     colors =
                       FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = TempAmber,
-                        selectedLabelColor = Color.Black,
+                        selectedContainerColor = palette.statusWarning,
+                        selectedLabelColor = palette.onAccent,
                       ),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("motion_duration_${mins}m"),
                   )
@@ -1078,8 +1082,8 @@ fun CameraRecordingSubmenuDialog(
                 modifier =
                   Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(DashSurface)
-                    .border(1.dp, DashSurfaceBorder, RoundedCornerShape(8.dp))
+                    .background(palette.surface)
+                    .border(1.dp, palette.surfaceBorder, RoundedCornerShape(8.dp))
                     .padding(10.dp)
               ) {
                 Text(
@@ -1090,7 +1094,7 @@ fun CameraRecordingSubmenuDialog(
                       "Continuous mode records nonstop in 15-minute MP4 segments and automatically enforces size and day limits.",
                     ),
                   style = MaterialTheme.typography.bodySmall,
-                  color = DashTextSecondary,
+                  color = palette.textSecondary,
                 )
               }
             }
@@ -1103,15 +1107,15 @@ fun CameraRecordingSubmenuDialog(
               modifier =
                 modifier
                   .clip(RoundedCornerShape(10.dp))
-                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .background(palette.surfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
                   .padding(12.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
             Text(
               text = tr(lang, "Kvalita záznamu", "Recording quality"),
               style = MaterialTheme.typography.labelMedium,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
             )
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -1135,7 +1139,7 @@ fun CameraRecordingSubmenuDialog(
                   colors =
                     FilterChipDefaults.filterChipColors(
                       selectedContainerColor = palette.accent,
-                      selectedLabelColor = Color.White,
+                      selectedLabelColor = palette.onAccent,
                     ),
                   modifier = Modifier.weight(1f).height(48.dp).testTag("recording_quality_${q.id}"),
                 )
@@ -1145,7 +1149,7 @@ fun CameraRecordingSubmenuDialog(
             Text(
               text = tr(lang, "Max. velikost pro tuto kameru (přepis nejstarších)", "Max storage for this camera (oldest overwrite)"),
               style = MaterialTheme.typography.labelMedium,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
             )
             Row(
               modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1167,7 +1171,7 @@ fun CameraRecordingSubmenuDialog(
                   colors =
                     FilterChipDefaults.filterChipColors(
                       selectedContainerColor = palette.accent,
-                      selectedLabelColor = Color.White,
+                      selectedLabelColor = palette.onAccent,
                     ),
                   modifier = Modifier.height(48.dp),
                 )
@@ -1177,7 +1181,7 @@ fun CameraRecordingSubmenuDialog(
             Text(
               text = tr(lang, "Doba uchování záznamů (dny)", "Retention duration (days)"),
               style = MaterialTheme.typography.labelMedium,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
             )
             Row(
               modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1204,7 +1208,7 @@ fun CameraRecordingSubmenuDialog(
                   colors =
                     FilterChipDefaults.filterChipColors(
                       selectedContainerColor = palette.accent,
-                      selectedLabelColor = Color.White,
+                      selectedLabelColor = palette.onAccent,
                     ),
                   modifier = Modifier.height(48.dp).testTag("recording_days_$days"),
                 )
@@ -1231,7 +1235,7 @@ fun CameraRecordingSubmenuDialog(
             }
           }
 
-          HorizontalDivider(color = DashSurfaceBorder)
+          HorizontalDivider(color = palette.surfaceBorder)
 
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1239,7 +1243,7 @@ fun CameraRecordingSubmenuDialog(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
-              Text(tr(lang, "Zrušit", "Cancel"), color = DashTextSecondary)
+              Text(tr(lang, "Zrušit", "Cancel"), color = palette.textSecondary)
             }
             Spacer(Modifier.width(8.dp))
             Button(
@@ -1255,10 +1259,14 @@ fun CameraRecordingSubmenuDialog(
                   motionDurationMinutes,
                 )
               },
-              colors = ButtonDefaults.buttonColors(containerColor = MenuBlue),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = palette.accent,
+                  contentColor = palette.onAccent,
+                ),
               modifier = Modifier.height(48.dp).testTag("camera_recording_submenu_confirm"),
             ) {
-              Text(tr(lang, "Hotovo", "Done"), color = Color.White)
+              Text(tr(lang, "Hotovo", "Done"), color = palette.onAccent)
             }
           }
         }

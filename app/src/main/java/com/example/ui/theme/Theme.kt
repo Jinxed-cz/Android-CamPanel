@@ -2,14 +2,15 @@ package com.example.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import com.example.model.AppColorSchemePreset
 import com.example.model.AppLanguage
 import com.example.model.AppearanceSettings
 import com.example.model.WeatherColorThemePreset
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.graphics.Color
 
 data class DashPalette(
   val background: Color,
@@ -22,6 +23,12 @@ data class DashPalette(
   val textPrimary: Color = DashTextPrimary,
   val textSecondary: Color = DashTextSecondary,
   val textMuted: Color = DashTextMuted,
+  val isLight: Boolean = false,
+  val onAccent: Color = Color.White,
+  val statusSuccess: Color = LiveEmerald,
+  val statusWarning: Color = TempAmber,
+  val statusDanger: Color = OfflineRed,
+  val statusInfo: Color = RainCyan,
 )
 
 data class WeatherGraphPalette(
@@ -90,6 +97,66 @@ private val PureOledDashPalette =
     accentContainer = Color(0xFF0C4A6E),
   )
 
+private val WarmBeigeLightDashPalette =
+  DashPalette(
+    background = Color(0xFFF2EAE0),
+    surface = Color(0xFFFFFBF5),
+    surfaceElevated = Color(0xFFE9DDCE),
+    surfaceBorder = Color(0xFFC5B197),
+    accent = Color(0xFF8B5E34),
+    accentBright = Color(0xFF6B421D),
+    accentContainer = Color(0xFFE0CEB6),
+    textPrimary = Color(0xFF221811),
+    textSecondary = Color(0xFF544234),
+    textMuted = Color(0xFF766252),
+    isLight = true,
+    onAccent = Color(0xFFFFFBF5),
+    statusSuccess = Color(0xFF047857),
+    statusWarning = Color(0xFFB45309),
+    statusDanger = Color(0xFFB91C1C),
+    statusInfo = Color(0xFF0369A1),
+  )
+
+private val CreamCoffeeLightDashPalette =
+  DashPalette(
+    background = Color(0xFFFAF8F5),
+    surface = Color(0xFFFFFFFF),
+    surfaceElevated = Color(0xFFF1ECE4),
+    surfaceBorder = Color(0xFFD5C8B8),
+    accent = Color(0xFF8B5E34),
+    accentBright = Color(0xFF6B421D),
+    accentContainer = Color(0xFFEFE3D4),
+    textPrimary = Color(0xFF1A1410),
+    textSecondary = Color(0xFF4F4035),
+    textMuted = Color(0xFF756558),
+    isLight = true,
+    onAccent = Color(0xFFFFFFFF),
+    statusSuccess = Color(0xFF047857),
+    statusWarning = Color(0xFFB45309),
+    statusDanger = Color(0xFFB91C1C),
+    statusInfo = Color(0xFF0369A1),
+  )
+
+private val WarmBrownLightDashPalette =
+  DashPalette(
+    background = Color(0xFFDCC7AE),
+    surface = Color(0xFFEBDCCB),
+    surfaceElevated = Color(0xFFD1B798),
+    surfaceBorder = Color(0xFF9F7E5B),
+    accent = Color(0xFF5B3618),
+    accentBright = Color(0xFF44260D),
+    accentContainer = Color(0xFFC7A885),
+    textPrimary = Color(0xFF1C1008),
+    textSecondary = Color(0xFF432C1C),
+    textMuted = Color(0xFF614530),
+    isLight = true,
+    onAccent = Color(0xFFFFFFFF),
+    statusSuccess = Color(0xFF065F46),
+    statusWarning = Color(0xFF9A3412),
+    statusDanger = Color(0xFF991B1B),
+    statusInfo = Color(0xFF075985),
+  )
+
 private val ClassicWeatherPalette =
   WeatherGraphPalette(
     chartBackground = Color(0xFF0A101E),
@@ -138,6 +205,18 @@ private val AutumnWeatherPalette =
     pressureLine = Color(0xFFF472B6),
   )
 
+private val WarmEarthDarkWeatherPalette =
+  WeatherGraphPalette(
+    chartBackground = Color(0xFF140F0A),
+    tempWarm = Color(0xFFF59E0B),
+    tempHot = Color(0xFFEF4444),
+    tempColdTop = Color(0xFF38BDF8),
+    tempColdBottom = Color(0xFF2563EB),
+    rainBar = Color(0xFF38BDF8),
+    snowBar = Color(0xFFF8FAFC),
+    pressureLine = Color(0xFFD97706),
+  )
+
 fun resolveDashPalette(preset: AppColorSchemePreset): DashPalette =
   when (preset) {
     AppColorSchemePreset.COBALT_DARK -> CobaltDashPalette
@@ -145,6 +224,9 @@ fun resolveDashPalette(preset: AppColorSchemePreset): DashPalette =
     AppColorSchemePreset.AMBER_DARK -> AmberDashPalette
     AppColorSchemePreset.VIOLET_DARK -> VioletDashPalette
     AppColorSchemePreset.PURE_OLED -> PureOledDashPalette
+    AppColorSchemePreset.WARM_BEIGE_LIGHT -> WarmBeigeLightDashPalette
+    AppColorSchemePreset.CREAM_COFFEE_LIGHT -> CreamCoffeeLightDashPalette
+    AppColorSchemePreset.WARM_BROWN_LIGHT -> WarmBrownLightDashPalette
   }
 
 fun resolveWeatherGraphPalette(preset: WeatherColorThemePreset): WeatherGraphPalette =
@@ -153,7 +235,74 @@ fun resolveWeatherGraphPalette(preset: WeatherColorThemePreset): WeatherGraphPal
     WeatherColorThemePreset.NEON_CONTRAST -> NeonWeatherPalette
     WeatherColorThemePreset.ICE_BLUE -> IceWeatherPalette
     WeatherColorThemePreset.AUTUMN_WARM -> AutumnWeatherPalette
+    WeatherColorThemePreset.WARM_EARTH -> WarmEarthDarkWeatherPalette
   }
+
+fun resolveWeatherGraphPalette(
+  preset: WeatherColorThemePreset,
+  dashPalette: DashPalette,
+): WeatherGraphPalette {
+  val base = resolveWeatherGraphPalette(preset)
+  if (!dashPalette.isLight) return base
+  val lightChartBg = dashPalette.background
+  return when (preset) {
+    WeatherColorThemePreset.CLASSIC_ALADIN ->
+      WeatherGraphPalette(
+        chartBackground = lightChartBg,
+        tempWarm = Color(0xFFC2590A),
+        tempHot = Color(0xFFDC2626),
+        tempColdTop = Color(0xFF0284C7),
+        tempColdBottom = Color(0xFF1D4ED8),
+        rainBar = Color(0xFF0284C7),
+        snowBar = Color(0xFF64748B),
+        pressureLine = Color(0xFF6D28D9),
+      )
+    WeatherColorThemePreset.NEON_CONTRAST ->
+      WeatherGraphPalette(
+        chartBackground = lightChartBg,
+        tempWarm = Color(0xFFB45309),
+        tempHot = Color(0xFFBE123C),
+        tempColdTop = Color(0xFF0E7490),
+        tempColdBottom = Color(0xFF1D4ED8),
+        rainBar = Color(0xFF0891B2),
+        snowBar = Color(0xFF475569),
+        pressureLine = Color(0xFF7E22CE),
+      )
+    WeatherColorThemePreset.ICE_BLUE ->
+      WeatherGraphPalette(
+        chartBackground = lightChartBg,
+        tempWarm = Color(0xFF0369A1),
+        tempHot = Color(0xFFB45309),
+        tempColdTop = Color(0xFF0284C7),
+        tempColdBottom = Color(0xFF1E3A8A),
+        rainBar = Color(0xFF0284C7),
+        snowBar = Color(0xFF334155),
+        pressureLine = Color(0xFF4338CA),
+      )
+    WeatherColorThemePreset.AUTUMN_WARM ->
+      WeatherGraphPalette(
+        chartBackground = lightChartBg,
+        tempWarm = Color(0xFFC2410C),
+        tempHot = Color(0xFFB91C1C),
+        tempColdTop = Color(0xFF1D4ED8),
+        tempColdBottom = Color(0xFF0369A1),
+        rainBar = Color(0xFF0F766E),
+        snowBar = Color(0xFF475569),
+        pressureLine = Color(0xFF9D174D),
+      )
+    WeatherColorThemePreset.WARM_EARTH ->
+      WeatherGraphPalette(
+        chartBackground = lightChartBg,
+        tempWarm = Color(0xFF9A3412),
+        tempHot = Color(0xFFB91C1C),
+        tempColdTop = Color(0xFF0369A1),
+        tempColdBottom = Color(0xFF1E40AF),
+        rainBar = Color(0xFF0369A1),
+        snowBar = Color(0xFF57534E),
+        pressureLine = Color(0xFF5B3618),
+      )
+  }
+}
 
 val LocalDashPalette = staticCompositionLocalOf { CobaltDashPalette }
 val LocalWeatherGraphPalette = staticCompositionLocalOf { ClassicWeatherPalette }
@@ -166,28 +315,53 @@ fun CamPanelTheme(
 ) {
   val palette = resolveDashPalette(AppColorSchemePreset.fromId(appearance.appColorSchemeId))
   val weatherPalette =
-    resolveWeatherGraphPalette(WeatherColorThemePreset.fromId(appearance.weatherColorThemeId))
+    resolveWeatherGraphPalette(
+      preset = WeatherColorThemePreset.fromId(appearance.weatherColorThemeId),
+      dashPalette = palette,
+    )
 
   val colorScheme =
-    darkColorScheme(
-      primary = palette.accentBright,
-      onPrimary = Color.White,
-      primaryContainer = palette.accentContainer,
-      onPrimaryContainer = palette.textPrimary,
-      secondary = RainCyan,
-      onSecondary = palette.background,
-      tertiary = weatherPalette.tempWarm,
-      onTertiary = palette.background,
-      background = palette.background,
-      onBackground = palette.textPrimary,
-      surface = palette.surface,
-      onSurface = palette.textPrimary,
-      surfaceVariant = palette.surfaceElevated,
-      onSurfaceVariant = palette.textSecondary,
-      outline = palette.surfaceBorder,
-      error = OfflineRed,
-      onError = Color.White,
-    )
+    if (palette.isLight) {
+      lightColorScheme(
+        primary = palette.accent,
+        onPrimary = palette.onAccent,
+        primaryContainer = palette.accentContainer,
+        onPrimaryContainer = palette.textPrimary,
+        secondary = palette.statusInfo,
+        onSecondary = Color.White,
+        tertiary = palette.statusWarning,
+        onTertiary = Color.White,
+        background = palette.background,
+        onBackground = palette.textPrimary,
+        surface = palette.surface,
+        onSurface = palette.textPrimary,
+        surfaceVariant = palette.surfaceElevated,
+        onSurfaceVariant = palette.textSecondary,
+        outline = palette.surfaceBorder,
+        error = palette.statusDanger,
+        onError = Color.White,
+      )
+    } else {
+      darkColorScheme(
+        primary = palette.accentBright,
+        onPrimary = Color.White,
+        primaryContainer = palette.accentContainer,
+        onPrimaryContainer = palette.textPrimary,
+        secondary = RainCyan,
+        onSecondary = palette.background,
+        tertiary = weatherPalette.tempWarm,
+        onTertiary = palette.background,
+        background = palette.background,
+        onBackground = palette.textPrimary,
+        surface = palette.surface,
+        onSurface = palette.textPrimary,
+        surfaceVariant = palette.surfaceElevated,
+        onSurfaceVariant = palette.textSecondary,
+        outline = palette.surfaceBorder,
+        error = OfflineRed,
+        onError = Color.White,
+      )
+    }
 
   CompositionLocalProvider(
     LocalDashPalette provides palette,

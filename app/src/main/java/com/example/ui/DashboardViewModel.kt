@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AmbientLightMonitor
 import com.example.data.BatteryMonitor
 import com.example.data.CameraRecordingCoordinator
+import com.example.data.DeviceLocationResolver
 import com.example.data.Go2RtcClient
 import com.example.data.IntercomEngine
 import com.example.data.TuyaAuthMode
@@ -54,9 +55,14 @@ import com.example.model.WeatherProvider
 import com.example.model.WeatherRadarData
 import com.example.model.WeatherRadarUiState
 import com.example.model.WeatherUiState
+import com.example.widget.IntercomWidgetProvider
+import com.example.widget.RadioWidgetProvider
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Collections
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +73,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -253,6 +260,26 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       initialValue = IntercomSettings(),
     )
 
+  val customLanSubnets: StateFlow<String> =
+    settingsRepo.customLanSubnetsFlow.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.Eagerly,
+      initialValue = "",
+    )
+
+  val useDeviceWeatherLocation: StateFlow<Boolean> =
+    settingsRepo.useDeviceWeatherLocationFlow.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.Eagerly,
+      initialValue = false,
+    )
+
+  private val _isResolvingDeviceLocation = MutableStateFlow(false)
+  val isResolvingDeviceLocation: StateFlow<Boolean> = _isResolvingDeviceLocation.asStateFlow()
+
+  private val _deviceLocationError = MutableStateFlow<String?>(null)
+  val deviceLocationError: StateFlow<String?> = _deviceLocationError.asStateFlow()
+
   private val _nowEpochMs = MutableStateFlow(System.currentTimeMillis())
   val nowEpochMs: StateFlow<Long> = _nowEpochMs.asStateFlow()
 
@@ -317,6 +344,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private val _settingsRemainingSec = MutableStateFlow(SETTINGS_INACTIVITY_TIMEOUT_SEC)
   val settingsRemainingSec: StateFlow<Int> = _settingsRemainingSec.asStateFlow()
 
+  private val activeTimerPauseKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
+  private val _isSettingsTimerPaused = MutableStateFlow(false)
+  val isSettingsTimerPaused: StateFlow<Boolean> = _isSettingsTimerPaused.asStateFlow()
+
   // Location search state
   private val _locationSearchResults = MutableStateFlow<List<WeatherLocation>>(emptyList())
   val locationSearchResults: StateFlow<List<WeatherLocation>> = _locationSearchResults.asStateFlow()
@@ -356,10 +387,34 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   init {
     startClockTicker()
     observeLocationAndAutoRefreshWeather()
+    observeAutoDeviceLocationOnStartup()
     observeRadarAutoRefresh()
     observeSavedRadioStation()
     observeCameraRecordingConfig()
     observeIntercomConfig()
+    observeActiveScanPause()
+  }
+
+  private fun observeActiveScanPause() {
+    viewModelScope.launch {
+      combine(
+        _isScanningOnvif,
+        _isResolvingDeviceLocation,
+      ) { onvifScan, resolvingLoc ->
+        onvifScan || resolvingLoc
+      }.distinctUntilChanged().collect { busy ->
+        setSettingsTimerPause("active_network_scan", busy)
+      }
+    }
+  }
+
+  private fun observeAutoDeviceLocationOnStartup() {
+    viewModelScope.launch {
+      val autoEnabled = runCatching { settingsRepo.useDeviceWeatherLocationFlow.first() }.getOrDefault(false)
+      if (autoEnabled && DeviceLocationResolver.hasLocationPermission(getApplication())) {
+        detectAndSelectDeviceWeatherLocationInternal(silent = true)
+      }
+    }
   }
 
   private fun observeIntercomConfig() {
@@ -632,10 +687,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun closeSettings() {
     settingsInactivityJob?.cancel()
+    activeTimerPauseKeys.clear()
+    _isSettingsTimerPaused.value = false
     _nightPreviewActive.value = false
     _isSettingsOpen.value = false
     _settingsTimeoutSec.value = SETTINGS_INACTIVITY_TIMEOUT_SEC
     _settingsRemainingSec.value = SETTINGS_INACTIVITY_TIMEOUT_SEC
+    _onvifStatusMessage.value = null
   }
 
   fun setSettingsCameraTabActive(isCameraTab: Boolean) {
@@ -646,6 +704,20 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     resetSettingsInactivityTimer()
   }
 
+  fun setSettingsTimerPause(key: String, paused: Boolean) {
+    if (paused) {
+      activeTimerPauseKeys.add(key)
+    } else {
+      activeTimerPauseKeys.remove(key)
+    }
+    val nowPaused = activeTimerPauseKeys.isNotEmpty()
+    val wasPaused = _isSettingsTimerPaused.value
+    _isSettingsTimerPaused.value = nowPaused
+    if (wasPaused && !nowPaused && _isSettingsOpen.value) {
+      resetSettingsInactivityTimer()
+    }
+  }
+
   fun resetSettingsInactivityTimer() {
     if (!_isSettingsOpen.value) return
     val timeoutSec = _settingsTimeoutSec.value
@@ -653,12 +725,18 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     settingsInactivityJob?.cancel()
     settingsInactivityJob =
       viewModelScope.launch {
-        for (sec in timeoutSec downTo 1) {
+        var sec = timeoutSec
+        while (sec > 0 && isActive) {
           _settingsRemainingSec.value = sec
           delay(1000L)
+          if (!_isSettingsTimerPaused.value) {
+            sec--
+          }
         }
-        _nightPreviewActive.value = false
-        _isSettingsOpen.value = false
+        if (isActive && !_isSettingsTimerPaused.value) {
+          _nightPreviewActive.value = false
+          _isSettingsOpen.value = false
+        }
       }
   }
 
@@ -722,6 +800,49 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  fun setUseDeviceWeatherLocation(enabled: Boolean) {
+    resetSettingsInactivityTimer()
+    _deviceLocationError.value = null
+    viewModelScope.launch {
+      settingsRepo.saveUseDeviceWeatherLocation(enabled)
+      if (enabled && DeviceLocationResolver.hasLocationPermission(getApplication())) {
+        detectAndSelectDeviceWeatherLocationInternal(silent = false)
+      }
+    }
+  }
+
+  fun detectAndSelectDeviceWeatherLocation() {
+    resetSettingsInactivityTimer()
+    viewModelScope.launch {
+      detectAndSelectDeviceWeatherLocationInternal(silent = false)
+    }
+  }
+
+  fun clearDeviceLocationError() {
+    _deviceLocationError.value = null
+  }
+
+  private suspend fun detectAndSelectDeviceWeatherLocationInternal(silent: Boolean) {
+    _isResolvingDeviceLocation.value = true
+    _deviceLocationError.value = null
+    val res = DeviceLocationResolver.resolveCurrentWeatherLocation(getApplication(), appLanguage.value)
+    res.fold(
+      onSuccess = { detected ->
+        cachedForecast = null
+        settingsRepo.saveWeatherLocation(detected)
+      },
+      onFailure = { err ->
+        if (!silent) {
+          _deviceLocationError.value =
+            err.message
+              ?: if (appLanguage.value == AppLanguage.EN) "Failed to detect device location."
+              else "Polohu zařízení se nepodařilo zjistit."
+        }
+      },
+    )
+    _isResolvingDeviceLocation.value = false
+  }
+
   fun updateWeatherToggles(transform: (WeatherMetricToggle) -> WeatherMetricToggle) {
     resetSettingsInactivityTimer()
     val updated = transform(weatherToggles.value)
@@ -772,8 +893,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun updateAppearanceSettings(transform: (AppearanceSettings) -> AppearanceSettings) {
     resetSettingsInactivityTimer()
-    val updated = transform(appearanceSettings.value)
-    viewModelScope.launch { settingsRepo.saveAppearanceSettings(updated) }
+    val previous = appearanceSettings.value
+    val updated = transform(previous)
+    viewModelScope.launch {
+      settingsRepo.saveAppearanceSettings(updated)
+      if (previous.widgetThemeId != updated.widgetThemeId || previous.appColorSchemeId != updated.appColorSchemeId) {
+        val ctx = getApplication<Application>()
+        RadioWidgetProvider.requestSyncFromRepository(ctx)
+        IntercomWidgetProvider.requestSyncFromRepository(ctx)
+      }
+    }
   }
 
   // --- Camera Settings & Multi-Protocol Network Discovery ---
@@ -790,21 +919,32 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch { settingsRepo.saveCameraFullscreenDurationSec(normalized) }
   }
 
-  fun scanOnvifCameras() {
+  fun scanOnvifCameras(customSubnetsOrIps: String? = null) {
     resetSettingsInactivityTimer()
     if (_isScanningOnvif.value) return
     val isEn = appLanguage.value == AppLanguage.EN
     viewModelScope.launch {
+      val effectiveSubnets =
+        if (customSubnetsOrIps != null) {
+          val trimmed = customSubnetsOrIps.trim()
+          settingsRepo.saveCustomLanSubnets(trimmed)
+          trimmed
+        } else {
+          customLanSubnets.value
+        }
       _isScanningOnvif.value = true
       _onvifStatusMessage.value =
-        if (isEn) "Scanning LAN (Tapo, ONVIF, EseeCloud, XMEye, Dahua, RTSP, HTTP, RTMP)..."
-        else "Prohledávám síť (Tapo, ONVIF, EseeCloud, XMEye, Dahua, RTSP, HTTP, RTMP)..."
-      val found = cameraDiscoveryManager.discoverAllCameras()
+        if (isEn) "Scanning LAN (Tapo, ONVIF, EseeCloud, XMEye, Dahua, LSC, RTSP, HTTP)..."
+        else "Prohledávám síť (Tapo, ONVIF, EseeCloud, XMEye, Dahua, LSC, RTSP, HTTP)..."
+      val found =
+        cameraDiscoveryManager.discoverAllCameras(
+          customSubnetsOrIps = effectiveSubnets,
+        )
       _discoveredCameras.value = found
       _onvifStatusMessage.value =
         if (found.isEmpty()) {
-          if (isEn) "No network cameras found. Use \"Add NVR\" or manual setup."
-          else "Žádné kamery nebyly v síti nalezeny. Pro NVR použijte „Přidat NVR“ nebo ruční úpravu."
+          if (isEn) "No network cameras found. Check custom IPs/subnets or \"Add NVR\"."
+          else "Žádné kamery nebyly nalezeny. Zkuste vlastní IP/podsítě nebo „Přidat NVR“."
         } else {
           if (isEn) "Found ${found.size} device(s). Pick a channel and camera slot 1–4."
           else "Nalezeno zařízení v síti: ${found.size}. Vyberte kanál a pozici 1–4."
@@ -854,13 +994,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
               discovered.name.take(24)
             }
+          val isCloudAllocated = discovered.discoveryType.equals("LSC Cloud", ignoreCase = true)
           val updatedSlot =
             CameraSlot(
               slotIndex = targetSlotIndex,
               name = slotTitle,
               streamUrl = streamUri,
-              username = username.trim(),
-              password = password,
+              username = if (isCloudAllocated) "" else username.trim(),
+              password = if (isCloudAllocated) "" else password,
               onvifDeviceAddress = discovered.ipAddress,
               protocolLabel = discovered.discoveryType,
             )

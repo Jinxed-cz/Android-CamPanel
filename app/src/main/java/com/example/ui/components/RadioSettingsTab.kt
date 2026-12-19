@@ -58,11 +58,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.FavoriteRadioStation
 import com.example.model.RadioDirectoryStation
 import com.example.model.RadioStation
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 
 @Composable
@@ -178,11 +175,11 @@ fun RadioSettingsTab(
             onSearchRadios(query)
           },
           enabled = !isSearching,
-          colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+          colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
           modifier = Modifier.height(52.dp).testTag("radio_search_button"),
         ) {
           if (isSearching) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.onAccent, strokeWidth = 2.dp)
           } else {
             Icon(Icons.Rounded.Search, contentDescription = tr(lang, "Hledat rádio", "Search radio"))
             Spacer(Modifier.width(4.dp))
@@ -197,7 +194,7 @@ fun RadioSettingsTab(
         Text(
           text = searchError,
           style = MaterialTheme.typography.bodyMedium,
-          color = OfflineRed,
+          color = palette.statusDanger,
           modifier = Modifier.padding(vertical = 4.dp),
         )
       }
@@ -285,14 +282,14 @@ fun RadioSettingsTab(
                 contentDescription =
                   if (isFav) tr(lang, "Odebrat z oblíbených", "Remove favorite")
                   else tr(lang, "Přidat do oblíbených", "Add favorite"),
-                tint = if (isFav) TempAmber else palette.accentBright,
+                tint = if (isFav) palette.statusWarning else palette.accentBright,
                 modifier = Modifier.size(18.dp),
               )
               Spacer(Modifier.width(4.dp))
               Text(
                 text = if (isFav) tr(lang, "Oblíbené", "Saved") else tr(lang, "Přidat", "Add"),
                 style = MaterialTheme.typography.labelMedium,
-                color = if (isFav) TempAmber else palette.textPrimary,
+                color = if (isFav) palette.statusWarning else palette.textPrimary,
               )
             }
           }
@@ -335,7 +332,7 @@ fun RadioSettingsTab(
         Icon(
           imageVector = Icons.Rounded.PlayCircleOutline,
           contentDescription = null,
-          tint = if (autoPlayOnLaunch) LiveEmerald else palette.textSecondary,
+          tint = if (autoPlayOnLaunch) palette.statusSuccess else palette.textSecondary,
           modifier = Modifier.size(20.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -366,7 +363,7 @@ fun RadioSettingsTab(
             onUserActivity()
             onToggleAutoPlayOnLaunch(checked)
           },
-          colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = LiveEmerald),
+          colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.statusSuccess),
           modifier = Modifier.testTag("radio_auto_play_switch"),
         )
       }
@@ -386,7 +383,7 @@ fun RadioSettingsTab(
         Text(
           text = "+ ${RadioStation.entries.size} ${tr(lang, "předvolby", "presets")}",
           style = MaterialTheme.typography.labelSmall,
-          color = LiveEmerald,
+          color = palette.statusSuccess,
         )
       }
 
@@ -463,7 +460,7 @@ fun RadioSettingsTab(
               Icon(
                 imageVector = Icons.Rounded.Delete,
                 contentDescription = tr(lang, "Odstranit z oblíbených", "Remove from favorites"),
-                tint = OfflineRed,
+                tint = palette.statusDanger,
               )
             }
           }

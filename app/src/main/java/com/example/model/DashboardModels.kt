@@ -36,9 +36,10 @@ data class CameraSlot(
   fun effectivePlaybackUrl(): String {
     val trimmed = streamUrl.trim()
     if (trimmed.isEmpty()) return ""
+    val lower = trimmed.lowercase(java.util.Locale.ROOT)
     val isHttp =
-      trimmed.startsWith("http://", ignoreCase = true) ||
-        trimmed.startsWith("https://", ignoreCase = true)
+      lower.startsWith("http://") ||
+        lower.startsWith("https://")
 
     if (isHttp) {
       if (username.isBlank()) return trimmed
@@ -49,7 +50,15 @@ data class CameraSlot(
         .replace(Regex("([?&])p=[^&]*"), "$1p=$encodedPass")
     }
 
-    if (username.isBlank() || trimmed.contains("@")) return trimmed
+    val isSignedCloudStream =
+      lower.contains("tuyaeu.com") ||
+        lower.contains("tuyaus.com") ||
+        lower.contains("tuyacn.com") ||
+        lower.contains("tuyain.com") ||
+        lower.contains("authkey=") ||
+        lower.contains("sign=") ||
+        lower.contains("token=")
+    if (username.isBlank() || trimmed.contains("@") || isSignedCloudStream) return trimmed
 
     val schemeIdx = trimmed.indexOf("://")
     if (schemeIdx <= 0) return trimmed
@@ -712,17 +721,62 @@ enum class AppColorSchemePreset(
   val label: String,
   val labelEn: String,
   val swatchColorHex: Long,
+  val isLight: Boolean = false,
 ) {
-  COBALT_DARK("cobalt", "Tmavá modrá", "Cobalt Dark", 0xFF2563EB),
-  EMERALD_DARK("emerald", "Smaragdová", "Emerald", 0xFF10B981),
-  AMBER_DARK("amber", "Jantarová", "Amber", 0xFFF59E0B),
-  VIOLET_DARK("violet", "Fialová", "Violet", 0xFF8B5CF6),
-  PURE_OLED("oled", "Černá OLED", "Pure OLED", 0xFF38BDF8);
+  COBALT_DARK("cobalt", "Tmavá modrá", "Cobalt Dark", 0xFF2563EB, false),
+  EMERALD_DARK("emerald", "Smaragdová", "Emerald", 0xFF10B981, false),
+  AMBER_DARK("amber", "Jantarová", "Amber", 0xFFF59E0B, false),
+  VIOLET_DARK("violet", "Fialová", "Violet", 0xFF8B5CF6, false),
+  PURE_OLED("oled", "Černá OLED", "Pure OLED", 0xFF38BDF8, false),
+  CREAM_COFFEE_LIGHT("cream_coffee", "Světlá bílá", "Crisp White", 0xFFA47148, true),
+  WARM_BEIGE_LIGHT("warm_beige", "Světlá béžová", "Warm Beige", 0xFF8B5E34, true),
+  WARM_BROWN_LIGHT("warm_brown", "Světlá hnědá", "Warm Brown", 0xFF5B3618, true);
 
   fun labelFor(language: AppLanguage): String = if (language == AppLanguage.EN) labelEn else label
 
   companion object {
     fun fromId(id: String?): AppColorSchemePreset = entries.firstOrNull { it.id == id } ?: COBALT_DARK
+  }
+}
+
+enum class WidgetThemeMode(
+  val id: String,
+  val labelCs: String,
+  val labelEn: String,
+) {
+  FOLLOW_APP("follow_app", "Podle aplikace", "Match App"),
+  DARK("dark", "Tmavý", "Dark"),
+  LIGHT_WHITE("light_white", "Bílý", "White"),
+  LIGHT_BEIGE("light_beige", "Béžový", "Beige"),
+  LIGHT_BROWN("light_brown", "Hnědý", "Brown");
+
+  fun labelFor(language: AppLanguage): String =
+    if (language == AppLanguage.EN) labelEn else labelCs
+
+  fun resolveUseLightTheme(appPreset: AppColorSchemePreset): Boolean =
+    when (this) {
+      FOLLOW_APP -> appPreset.isLight
+      DARK -> false
+      LIGHT_WHITE,
+      LIGHT_BEIGE,
+      LIGHT_BROWN -> true
+    }
+
+  fun resolveEffectiveMode(appPreset: AppColorSchemePreset): WidgetThemeMode =
+    when (this) {
+      FOLLOW_APP ->
+        when (appPreset) {
+          AppColorSchemePreset.CREAM_COFFEE_LIGHT -> LIGHT_WHITE
+          AppColorSchemePreset.WARM_BEIGE_LIGHT -> LIGHT_BEIGE
+          AppColorSchemePreset.WARM_BROWN_LIGHT -> LIGHT_BROWN
+          else -> DARK
+        }
+      else -> this
+    }
+
+  companion object {
+    fun fromId(id: String?): WidgetThemeMode =
+      entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: FOLLOW_APP
   }
 }
 
@@ -736,7 +790,8 @@ enum class WeatherColorThemePreset(
   CLASSIC_ALADIN("classic", "Klasický Aladin", "Classic", 0xFFF59E0B, 0xFF3B82F6),
   NEON_CONTRAST("neon", "Kontrastní neon", "Neon Contrast", 0xFFFB7185, 0xFF22D3EE),
   ICE_BLUE("ice", "Ledově modrý", "Ice Blue", 0xFFE0F2FE, 0xFF38BDF8),
-  AUTUMN_WARM("autumn", "Teplý podzimní", "Warm Autumn", 0xFFFB923C, 0xFF60A5FA);
+  AUTUMN_WARM("autumn", "Teplý podzimní", "Warm Autumn", 0xFFFB923C, 0xFF60A5FA),
+  WARM_EARTH("warm_earth", "Béžová / Hnědá", "Beige / Brown", 0xFFB45309, 0xFF7A4922);
 
   fun labelFor(language: AppLanguage): String = if (language == AppLanguage.EN) labelEn else label
 
@@ -827,6 +882,7 @@ data class AppearanceSettings(
   val showOnlineRadio: Boolean = true,
   val showWeatherRadar: Boolean = false,
   val showIntercom: Boolean = false,
+  val widgetThemeId: String = WidgetThemeMode.FOLLOW_APP.id,
   val radarMapThemeId: String = RadarMapThemeMode.DARK.id,
 ) {
   val orientationMode: AppOrientationMode
@@ -837,6 +893,12 @@ data class AppearanceSettings(
 
   val radarMapThemeMode: RadarMapThemeMode
     get() = RadarMapThemeMode.fromId(radarMapThemeId)
+
+  val appColorSchemePreset: AppColorSchemePreset
+    get() = AppColorSchemePreset.fromId(appColorSchemeId)
+
+  val widgetThemeMode: WidgetThemeMode
+    get() = WidgetThemeMode.fromId(widgetThemeId)
 }
 
 data class BatteryRuntimeStatus(

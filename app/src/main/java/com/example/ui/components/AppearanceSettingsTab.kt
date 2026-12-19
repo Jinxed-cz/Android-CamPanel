@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -36,8 +38,10 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -47,6 +51,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,23 +74,20 @@ import com.example.model.AppearanceSettings
 import com.example.model.ClockStylePreset
 import com.example.model.RadarMapThemeMode
 import com.example.model.WeatherColorThemePreset
-import com.example.ui.theme.DashSurfaceBorder
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
-import com.example.ui.theme.LiveEmerald
+import com.example.model.WidgetThemeMode
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.RainCyan
 import com.example.ui.theme.tr
 
 /**
  * Responsive Appearance ("Vzhled") tab:
  * 1. First item: Home Screen Features submenu ("Funkce na hlavní obrazovce") controlling
- *    cameras (1/2/4/off), 3-day weather, Online Radio, and 10-min Weather Radar.
+ *    cameras (1/2/4/off), 3-day weather, Online Radio, Weather Radar, and Intercom.
  * 2. Screen Orientation (Landscape / Portrait)
- * 3. App Color Theme, Weather Color Theme, Clock & Date Style
+ * 3. App Color Theme (dark + warm light beige presets), Widget Theme Mode, Weather Color Theme, Clock & Date Style
  * (Battery badge and clock seconds are permanently active on the home screen.)
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsTab(
   settings: AppearanceSettings,
@@ -93,6 +95,7 @@ fun AppearanceSettingsTab(
   weatherLocationName: String,
   onSelectCameraDisplayCount: (Int) -> Unit,
   onUserActivity: () -> Unit,
+  onPauseInactivityTimer: (String, Boolean) -> Unit = { _, _ -> },
   onUpdateSettings: ((AppearanceSettings) -> AppearanceSettings) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -182,7 +185,7 @@ fun AppearanceSettingsTab(
           Text(
             text = activeSummary,
             style = MaterialTheme.typography.labelMedium,
-            color = LiveEmerald,
+            color = palette.statusSuccess,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -283,9 +286,64 @@ fun AppearanceSettingsTab(
                   modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 )
               }
-              if (rowItems.size < chunkSize && isNarrowPortrait) {
+              repeat(chunkSize - rowItems.size) {
                 Box(modifier = Modifier.weight(1f))
               }
+            }
+          }
+        }
+
+        // 3b. Widget Theme Mode (Follow App / Dark / Light Beige)
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(palette.surfaceElevated.copy(alpha = 0.6f))
+              .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
+              .padding(cardPad),
+          verticalArrangement = Arrangement.spacedBy(innerGap),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(Icons.Rounded.Widgets, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(16.dp))
+            Text(
+              text = tr(lang, "Vzhled widgetů na ploše", "Home Widget Appearance"),
+              style = MaterialTheme.typography.titleMedium,
+              fontSize = 15.sp,
+              color = palette.textPrimary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(innerGap),
+            verticalArrangement = Arrangement.spacedBy(innerGap),
+          ) {
+            WidgetThemeMode.entries.forEach { mode ->
+              val selected = settings.widgetThemeMode == mode
+              val icon =
+                when (mode) {
+                  WidgetThemeMode.FOLLOW_APP -> Icons.Rounded.Style
+                  WidgetThemeMode.DARK -> Icons.Rounded.DarkMode
+                  WidgetThemeMode.LIGHT_WHITE,
+                  WidgetThemeMode.LIGHT_BEIGE,
+                  WidgetThemeMode.LIGHT_BROWN -> Icons.Rounded.LightMode
+                }
+              ChoiceIconCard(
+                label = mode.labelFor(lang),
+                icon = icon,
+                selected = selected,
+                testTag = "widget_theme_${mode.id}",
+                onClick = {
+                  onUserActivity()
+                  onUpdateSettings { it.copy(widgetThemeId = mode.id) }
+                },
+                modifier = Modifier.widthIn(min = 112.dp).heightIn(min = 48.dp),
+              )
             }
           }
         }
@@ -408,7 +466,7 @@ fun AppearanceSettingsTab(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Icon(Icons.Rounded.Map, contentDescription = null, tint = RainCyan, modifier = Modifier.size(16.dp))
+              Icon(Icons.Rounded.Map, contentDescription = null, tint = palette.statusInfo, modifier = Modifier.size(16.dp))
               Text(
                 text = tr(lang, "Mapový podklad meteoradaru", "Weather Radar Basemap"),
                 style = MaterialTheme.typography.titleMedium,
@@ -477,6 +535,7 @@ fun AppearanceSettingsTab(
       onSelectCameraDisplayCount = onSelectCameraDisplayCount,
       onUpdateSettings = onUpdateSettings,
       onUserActivity = onUserActivity,
+      onPauseInactivityTimer = onPauseInactivityTimer,
       onDismiss = {
         onUserActivity()
         showFeaturesSubmenu = false
@@ -493,8 +552,15 @@ private fun HomeFeaturesSubmenuDialog(
   onSelectCameraDisplayCount: (Int) -> Unit,
   onUpdateSettings: ((AppearanceSettings) -> AppearanceSettings) -> Unit,
   onUserActivity: () -> Unit,
+  onPauseInactivityTimer: (String, Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
+  DisposableEffect(Unit) {
+    val key = "home_features_submenu"
+    onPauseInactivityTimer(key, true)
+    onDispose { onPauseInactivityTimer(key, false) }
+  }
+
   val palette = LocalDashPalette.current
   val lang = LocalAppLanguage.current
 
@@ -548,7 +614,7 @@ private fun HomeFeaturesSubmenuDialog(
       ),
       FeatureTileItem(
         icon = Icons.Rounded.WbSunny,
-        iconTint = Color(0xFFF59E0B),
+        iconTint = palette.statusWarning,
         title = tr(lang, "Předpověď počasí na 3 dny", "3-Day Weather Forecast"),
         hint = tr(lang, "V základu aktivní", "Default on"),
         checked = settings.showWeatherForecast,
@@ -560,7 +626,7 @@ private fun HomeFeaturesSubmenuDialog(
       ),
       FeatureTileItem(
         icon = Icons.Rounded.Radio,
-        iconTint = LiveEmerald,
+        iconTint = palette.statusSuccess,
         title = tr(lang, "Online rádio", "Online Radio"),
         hint = tr(lang, "V základu aktivní", "Default on"),
         checked = settings.showOnlineRadio,
@@ -572,7 +638,7 @@ private fun HomeFeaturesSubmenuDialog(
       ),
       FeatureTileItem(
         icon = Icons.Rounded.Radar,
-        iconTint = RainCyan,
+        iconTint = palette.statusInfo,
         title = tr(lang, "Meteoradar á 10 minut", "Weather Radar (10m)"),
         hint = weatherLocationName,
         checked = settings.showWeatherRadar,
@@ -584,7 +650,7 @@ private fun HomeFeaturesSubmenuDialog(
       ),
       FeatureTileItem(
         icon = Icons.Rounded.RecordVoiceOver,
-        iconTint = Color(0xFF38BDF8),
+        iconTint = palette.statusInfo,
         title = tr(lang, "Interkom (kamery)", "Video Intercom"),
         hint = tr(lang, "Až 4 zařízení v síti", "Up to 4 LAN devices"),
         checked = settings.showIntercom,
@@ -604,12 +670,18 @@ private fun HomeFeaturesSubmenuDialog(
       modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
       contentAlignment = Alignment.Center,
     ) {
-      val useTwoRowsOfFour = maxWidth >= 560.dp
+      val useFourColumns = maxWidth >= 660.dp
+      val useTwoColumns = maxWidth >= 340.dp
       val isCompactHeight = maxHeight < 420.dp
-      val colCount = if (useTwoRowsOfFour) 4 else 2
+      val colCount =
+        when {
+          useFourColumns -> 4
+          useTwoColumns -> 2
+          else -> 1
+        }
       val rows = items.chunked(colCount)
       val cardModifier =
-        if (useTwoRowsOfFour) {
+        if (useFourColumns) {
           Modifier.fillMaxWidth().widthIn(max = 940.dp)
         } else {
           Modifier.fillMaxWidth()
@@ -618,6 +690,7 @@ private fun HomeFeaturesSubmenuDialog(
       Column(
         modifier =
           cardModifier
+            .heightIn(max = maxHeight * 0.94f)
             .clip(RoundedCornerShape(14.dp))
             .background(palette.surface)
             .border(1.dp, palette.surfaceBorder, RoundedCornerShape(14.dp))
@@ -645,10 +718,10 @@ private fun HomeFeaturesSubmenuDialog(
               Text(
                 text = tr(lang, "Funkce na hlavní obrazovce", "Home Screen Features"),
                 style = MaterialTheme.typography.titleMedium,
-                fontSize = if (isCompactHeight) 14.5.sp else 16.sp,
-                color = DashTextPrimary,
+                fontSize = if (isCompactHeight || !useTwoColumns) 14.sp else 16.sp,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
               if (!isCompactHeight) {
@@ -659,8 +732,8 @@ private fun HomeFeaturesSubmenuDialog(
                     "Disabled items also hide from the top settings menu",
                   ),
                   style = MaterialTheme.typography.labelSmall,
-                  color = DashTextSecondary,
-                  maxLines = 1,
+                  color = palette.textSecondary,
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
               }
@@ -672,14 +745,17 @@ private fun HomeFeaturesSubmenuDialog(
             colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
             modifier = Modifier.height(48.dp).testTag("home_features_submenu_done"),
           ) {
-            Text(tr(lang, "Hotovo", "Done"), color = Color.White, fontWeight = FontWeight.Bold)
+            Text(tr(lang, "Hotovo", "Done"), color = palette.onAccent, fontWeight = FontWeight.Bold)
           }
         }
 
-        HorizontalDivider(color = DashSurfaceBorder)
+        HorizontalDivider(color = palette.surfaceBorder)
 
         Column(
-          modifier = Modifier.fillMaxWidth(),
+          modifier =
+            Modifier.fillMaxWidth()
+              .weight(1f, fill = false)
+              .verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
         ) {
           rows.forEach { rowItems ->
@@ -757,7 +833,7 @@ private fun CompactFeatureGridTile(
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = Modifier.testTag(testTag),
-        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+        colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent),
       )
     }
 
@@ -767,7 +843,7 @@ private fun CompactFeatureGridTile(
         style = MaterialTheme.typography.labelLarge,
         fontSize = if (compact) 12.sp else 13.sp,
         lineHeight = if (compact) 14.sp else 15.sp,
-        color = DashTextPrimary,
+        color = palette.textPrimary,
         fontWeight = FontWeight.Bold,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
@@ -777,7 +853,7 @@ private fun CompactFeatureGridTile(
         style = MaterialTheme.typography.labelSmall,
         fontSize = 10.sp,
         lineHeight = 12.sp,
-        color = if (checked) LiveEmerald else DashTextSecondary,
+        color = if (checked) palette.statusSuccess else palette.textSecondary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
@@ -863,7 +939,7 @@ private fun AppThemeOptionCard(
         Modifier.size(14.dp)
           .clip(CircleShape)
           .background(swatchColor)
-          .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+          .border(1.dp, palette.surfaceBorder, CircleShape)
     )
     Text(
       text = label,

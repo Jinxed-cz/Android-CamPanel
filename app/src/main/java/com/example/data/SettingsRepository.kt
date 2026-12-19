@@ -35,6 +35,7 @@ import com.example.model.WeatherColorThemePreset
 import com.example.model.WeatherLocation
 import com.example.model.WeatherMetricToggle
 import com.example.model.WeatherProvider
+import com.example.model.WidgetThemeMode
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import java.util.UUID
@@ -98,7 +99,10 @@ class SettingsRepository(private val context: Context) {
     val APPEARANCE_FEATURE_RADIO = booleanPreferencesKey("appearance_feature_radio")
     val APPEARANCE_FEATURE_RADAR = booleanPreferencesKey("appearance_feature_radar")
     val APPEARANCE_FEATURE_INTERCOM = booleanPreferencesKey("appearance_feature_intercom")
+    val APPEARANCE_WIDGET_THEME = stringPreferencesKey("appearance_widget_theme")
     val APPEARANCE_RADAR_MAP_THEME = stringPreferencesKey("appearance_radar_map_theme")
+    val USE_DEVICE_WEATHER_LOCATION = booleanPreferencesKey("use_device_weather_location")
+    val CUSTOM_LAN_SUBNETS = stringPreferencesKey("custom_lan_subnets")
     val CAMERA_DISPLAY_COUNT = intPreferencesKey("camera_display_count")
     val CAMERA_FULLSCREEN_DURATION_SEC = intPreferencesKey("camera_fullscreen_duration_sec")
     val RECORDING_STORAGE_LOCATION = stringPreferencesKey("recording_storage_location")
@@ -235,9 +239,21 @@ class SettingsRepository(private val context: Context) {
         showOnlineRadio = prefs[Keys.APPEARANCE_FEATURE_RADIO] ?: true,
         showWeatherRadar = prefs[Keys.APPEARANCE_FEATURE_RADAR] ?: false,
         showIntercom = prefs[Keys.APPEARANCE_FEATURE_INTERCOM] ?: false,
+        widgetThemeId =
+          WidgetThemeMode.fromId(prefs[Keys.APPEARANCE_WIDGET_THEME]).id,
         radarMapThemeId =
           RadarMapThemeMode.fromId(prefs[Keys.APPEARANCE_RADAR_MAP_THEME]).id,
       )
+    }
+
+  val useDeviceWeatherLocationFlow: Flow<Boolean> =
+    context.dashboardDataStore.data.map { prefs ->
+      prefs[Keys.USE_DEVICE_WEATHER_LOCATION] ?: false
+    }
+
+  val customLanSubnetsFlow: Flow<String> =
+    context.dashboardDataStore.data.map { prefs ->
+      prefs[Keys.CUSTOM_LAN_SUBNETS].orEmpty()
     }
 
   val displaySettingsFlow: Flow<DisplaySettings> =
@@ -382,7 +398,20 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.APPEARANCE_FEATURE_RADIO] = settings.showOnlineRadio
       prefs[Keys.APPEARANCE_FEATURE_RADAR] = settings.showWeatherRadar
       prefs[Keys.APPEARANCE_FEATURE_INTERCOM] = settings.showIntercom
+      prefs[Keys.APPEARANCE_WIDGET_THEME] = settings.widgetThemeMode.id
       prefs[Keys.APPEARANCE_RADAR_MAP_THEME] = settings.radarMapThemeMode.id
+    }
+  }
+
+  suspend fun saveUseDeviceWeatherLocation(enabled: Boolean) {
+    context.dashboardDataStore.edit { prefs ->
+      prefs[Keys.USE_DEVICE_WEATHER_LOCATION] = enabled
+    }
+  }
+
+  suspend fun saveCustomLanSubnets(subnetsText: String) {
+    context.dashboardDataStore.edit { prefs ->
+      prefs[Keys.CUSTOM_LAN_SUBNETS] = subnetsText.trim()
     }
   }
 

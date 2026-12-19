@@ -48,14 +48,9 @@ import androidx.compose.ui.unit.sp
 import com.example.model.DisplayBrightnessMath
 import com.example.model.DisplayRuntimeStatus
 import com.example.model.DisplaySettings
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.RainCyan
-import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 import kotlin.math.roundToInt
 
@@ -85,12 +80,12 @@ fun DisplaySettingsTab(
         Text(
           text = tr(lang, "Obrazovka a jas", "Screen & Brightness"),
           style = MaterialTheme.typography.titleMedium,
-          color = DashTextPrimary,
+          color = palette.textPrimary,
         )
 
         DisplayToggleCard(
           icon = Icons.Rounded.ScreenLockPortrait,
-          iconTint = LiveEmerald,
+          iconTint = palette.statusSuccess,
           title = tr(lang, "Stále zapnutý displej", "Keep Screen Always On"),
           subtitle =
             tr(
@@ -108,7 +103,7 @@ fun DisplaySettingsTab(
 
         DisplayToggleCard(
           icon = Icons.Rounded.BrightnessAuto,
-          iconTint = RainCyan,
+          iconTint = palette.statusInfo,
           title = tr(lang, "Automatický jas podle světla", "Auto Brightness by Light"),
           subtitle =
             tr(
@@ -168,19 +163,19 @@ fun DisplaySettingsTab(
           val (statusText, statusColor) =
             when {
               runtimeStatus.isPreviewActive ->
-                "${tr(lang, "Náhled nočního jasu", "Night preview brightness")}: ${settings.nightBrightnessPercent} %" to TempAmber
+                "${tr(lang, "Náhled nočního jasu", "Night preview brightness")}: ${settings.nightBrightnessPercent} %" to palette.statusWarning
               runtimeStatus.isNightModeActive ->
                 "${tr(lang, "Aktivní noční režim", "Night mode active")}: ${settings.nightBrightnessPercent} %" to palette.accentBright
               runtimeStatus.effectiveBrightness >= 0f ->
                 "${tr(lang, "Automatický jas", "Auto brightness")}: ${(runtimeStatus.effectiveBrightness * 100f).roundToInt()} %" to
-                  LiveEmerald
+                  palette.statusSuccess
               else ->
-                "${tr(lang, "Režim jasu: Systémový výchozí", "Brightness mode: System default")}" to DashTextSecondary
+                "${tr(lang, "Režim jasu: Systémový výchozí", "Brightness mode: System default")}" to palette.textSecondary
             }
           Text(
             text = sensorText,
             style = MaterialTheme.typography.bodySmall,
-            color = DashTextSecondary,
+            color = palette.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -215,7 +210,7 @@ fun DisplaySettingsTab(
           Text(
             text = tr(lang, "Plán nočního režimu", "Night Mode Schedule"),
             style = MaterialTheme.typography.titleMedium,
-            color = DashTextPrimary,
+            color = palette.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(end = 8.dp),
@@ -254,9 +249,9 @@ fun DisplaySettingsTab(
                 colors =
                   FilterChipDefaults.filterChipColors(
                     selectedContainerColor = palette.accent,
-                    selectedLabelColor = Color.White,
+                    selectedLabelColor = palette.onAccent,
                     containerColor = palette.surface,
-                    labelColor = DashTextSecondary,
+                    labelColor = palette.textSecondary,
                   ),
               )
             }
@@ -316,7 +311,7 @@ fun DisplaySettingsTab(
             Text(
               text = "${tr(lang, "Intenzita jasu v noci", "Night brightness")}: ${settings.nightBrightnessPercent} %",
               style = MaterialTheme.typography.titleSmall,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
               fontWeight = FontWeight.SemiBold,
             )
             FilterChip(
@@ -341,10 +336,10 @@ fun DisplaySettingsTab(
               },
               colors =
                 FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = TempAmber,
-                  selectedLabelColor = Color.Black,
+                  selectedContainerColor = palette.statusWarning,
+                  selectedLabelColor = Color.White,
                   containerColor = palette.surfaceElevated,
-                  labelColor = DashTextPrimary,
+                  labelColor = palette.textPrimary,
                 ),
               modifier = Modifier.testTag("night_brightness_preview_button"),
             )
@@ -385,9 +380,9 @@ fun DisplaySettingsTab(
                 colors =
                   FilterChipDefaults.filterChipColors(
                     selectedContainerColor = palette.accent,
-                    selectedLabelColor = Color.White,
+                    selectedLabelColor = palette.onAccent,
                     containerColor = palette.surfaceElevated,
-                    labelColor = DashTextSecondary,
+                    labelColor = palette.textSecondary,
                   ),
               )
             }
@@ -454,7 +449,7 @@ private fun DisplayToggleCard(
         Text(
           text = title,
           style = MaterialTheme.typography.bodyMedium,
-          color = DashTextPrimary,
+          color = palette.textPrimary,
           fontWeight = FontWeight.Medium,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -462,7 +457,7 @@ private fun DisplayToggleCard(
         Text(
           text = subtitle,
           style = MaterialTheme.typography.labelSmall,
-          color = DashTextSecondary,
+          color = palette.textSecondary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -474,7 +469,7 @@ private fun DisplayToggleCard(
       modifier = Modifier.testTag(testTag),
       colors =
         SwitchDefaults.colors(
-          checkedThumbColor = Color.White,
+          checkedThumbColor = palette.onAccent,
           checkedTrackColor = palette.accent,
         ),
     )
@@ -508,14 +503,14 @@ private fun TimeStepperCard(
       Text(
         text = label,
         style = MaterialTheme.typography.labelMedium,
-        color = DashTextSecondary,
+        color = palette.textSecondary,
       )
       Text(
         text = DisplayBrightnessMath.formatHourMinute(hour, minute),
         fontFamily = JetBrainsMonoFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
-        color = DashTextPrimary,
+        color = palette.textPrimary,
         modifier = Modifier.testTag("${testTagPrefix}_value"),
       )
     }
@@ -553,7 +548,7 @@ private fun TimeStepPill(
     Text(
       text = label,
       style = MaterialTheme.typography.labelSmall,
-      color = DashTextPrimary,
+      color = palette.textPrimary,
       fontWeight = FontWeight.SemiBold,
       maxLines = 1,
       softWrap = false,

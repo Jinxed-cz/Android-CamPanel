@@ -51,6 +51,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,13 +107,8 @@ import com.example.ui.components.OnlineRadioPanel
 import com.example.ui.components.SettingsOverlay
 import com.example.ui.components.WeatherRadarMapPanel
 import com.example.ui.theme.CamPanelTheme
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.TempAmber
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 
@@ -156,10 +152,14 @@ fun DashboardScreen(
   val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
   val settingsTimeoutSec by viewModel.settingsTimeoutSec.collectAsStateWithLifecycle()
   val settingsRemainingSec by viewModel.settingsRemainingSec.collectAsStateWithLifecycle()
+  val isSettingsTimerPaused by viewModel.isSettingsTimerPaused.collectAsStateWithLifecycle()
 
   val locationSearchResults by viewModel.locationSearchResults.collectAsStateWithLifecycle()
   val isSearchingLocations by viewModel.isSearchingLocations.collectAsStateWithLifecycle()
   val locationSearchError by viewModel.locationSearchError.collectAsStateWithLifecycle()
+  val useDeviceWeatherLocation by viewModel.useDeviceWeatherLocation.collectAsStateWithLifecycle()
+  val isResolvingDeviceLocation by viewModel.isResolvingDeviceLocation.collectAsStateWithLifecycle()
+  val deviceLocationError by viewModel.deviceLocationError.collectAsStateWithLifecycle()
 
   val discoveredCameras by viewModel.discoveredCameras.collectAsStateWithLifecycle()
   val isScanningOnvif by viewModel.isScanningOnvif.collectAsStateWithLifecycle()
@@ -177,6 +177,8 @@ fun DashboardScreen(
   val isScanningIntercom by viewModel.isScanningIntercom.collectAsStateWithLifecycle()
   val intercomStatusBanner by viewModel.intercomStatusBanner.collectAsStateWithLifecycle()
   val nowEpochMs by viewModel.nowEpochMs.collectAsStateWithLifecycle()
+
+  val customLanSubnets by viewModel.customLanSubnets.collectAsStateWithLifecycle()
 
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -411,13 +413,73 @@ fun DashboardScreen(
 
       @Composable
       fun RenderMediaAndRadarBlock(blockModifier: Modifier, forceSideBySide: Boolean = false) {
-        val radioAndRadarWeight =
-          when {
-            showRadio && showRadar && showIntercom -> 0.58f
-            showRadio || showRadar -> if (showIntercom) 0.54f else 1f
-            else -> 0f
+        val tailCount = if (showIntercom) 1 else 0
+        val hasLeftMedia = showRadio || showRadar
+        val activePanelCount = (if (showRadio) 1 else 0) + (if (showRadar) 1 else 0) + tailCount
+
+        // On smaller displays or portrait layout with 3 modules, stack into 2 rows
+        // cleanly instead of squeezing panels so nothing overlaps or truncates unreadably.
+        val shouldSplitTwoRows =
+          activePanelCount >= 3 && hasLeftMedia && tailCount > 0 && (isPortraitLayout || availW < 860.dp)
+
+        if (shouldSplitTwoRows) {
+          Column(
+            modifier = blockModifier,
+            verticalArrangement = Arrangement.spacedBy(gridGap),
+          ) {
+            if (hasLeftMedia) {
+              Row(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(gridGap),
+              ) {
+                if (showRadio) {
+                  OnlineRadioPanel(
+                    radioState = radioState,
+                    availableStations = availableRadioStations,
+                    onSelectStation = { viewModel.selectActiveRadioStation(it) },
+                    onTogglePlayStop = { viewModel.toggleRadioPlayStop() },
+                    onVolumeUp = { viewModel.increaseRadioVolume() },
+                    onVolumeDown = { viewModel.decreaseRadioVolume() },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                  )
+                }
+                if (showRadar) {
+                  WeatherRadarMapPanel(
+                    location = weatherLocation,
+                    radarState = weatherRadarState,
+                    onRefresh = { viewModel.refreshWeatherRadar() },
+                    mapTheme = appearanceSettings.radarMapThemeMode,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                  )
+                }
+              }
+            }
+            if (showIntercom) {
+              IntercomPanel(
+                intercomSettings = intercomSettings,
+                peerStatuses = intercomPeerStatuses,
+                nowEpochMs = nowEpochMs,
+                onCallContact = initiateIntercomCallWithPermissions,
+                onToggleDnd = { viewModel.toggleIntercomDnd() },
+                onToggleSilentMode = { viewModel.toggleIntercomSilentMode() },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+              )
+            }
           }
-        val intercomWeight = if (showIntercom) 1f - radioAndRadarWeight else 0f
+          return
+        }
+
+        val leftWeight =
+          when {
+            !hasLeftMedia -> 0f
+            tailCount == 0 -> 1f
+            showRadio && showRadar && tailCount >= 2 -> 0.44f
+            showRadio && showRadar -> 0.58f
+            tailCount >= 2 -> 0.36f
+            else -> 0.54f
+          }
+        val singleTailWeight =
+          if (tailCount == 0) 0f else (1f - leftWeight) / tailCount.toFloat()
 
         Row(
           modifier = blockModifier,
@@ -426,7 +488,7 @@ fun DashboardScreen(
           if (showRadio && showRadar) {
             if (forceSideBySide || availW >= 880.dp || !showWeather) {
               Row(
-                modifier = Modifier.weight(radioAndRadarWeight).fillMaxHeight(),
+                modifier = Modifier.weight(leftWeight).fillMaxHeight(),
                 horizontalArrangement = Arrangement.spacedBy(gridGap),
               ) {
                 OnlineRadioPanel(
@@ -448,7 +510,7 @@ fun DashboardScreen(
               }
             } else {
               Column(
-                modifier = Modifier.weight(radioAndRadarWeight).fillMaxHeight(),
+                modifier = Modifier.weight(leftWeight).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(gridGap),
               ) {
                 OnlineRadioPanel(
@@ -477,7 +539,7 @@ fun DashboardScreen(
               onTogglePlayStop = { viewModel.toggleRadioPlayStop() },
               onVolumeUp = { viewModel.increaseRadioVolume() },
               onVolumeDown = { viewModel.decreaseRadioVolume() },
-              modifier = Modifier.weight(radioAndRadarWeight).fillMaxHeight(),
+              modifier = Modifier.weight(leftWeight).fillMaxHeight(),
             )
           } else if (showRadar) {
             WeatherRadarMapPanel(
@@ -485,7 +547,7 @@ fun DashboardScreen(
               radarState = weatherRadarState,
               onRefresh = { viewModel.refreshWeatherRadar() },
               mapTheme = appearanceSettings.radarMapThemeMode,
-              modifier = Modifier.weight(radioAndRadarWeight).fillMaxHeight(),
+              modifier = Modifier.weight(leftWeight).fillMaxHeight(),
             )
           }
 
@@ -497,9 +559,7 @@ fun DashboardScreen(
               onCallContact = initiateIntercomCallWithPermissions,
               onToggleDnd = { viewModel.toggleIntercomDnd() },
               onToggleSilentMode = { viewModel.toggleIntercomSilentMode() },
-              modifier =
-                if (radioAndRadarWeight > 0f) Modifier.weight(intercomWeight).fillMaxHeight()
-                else Modifier.weight(1f).fillMaxHeight(),
+              modifier = Modifier.weight(singleTailWeight.coerceAtLeast(0.1f)).fillMaxHeight(),
             )
           }
         }
@@ -1066,14 +1126,14 @@ fun DashboardScreen(
           Text(
             text = badgeLabel,
             style = MaterialTheme.typography.labelMedium,
-            color = DashTextPrimary,
+            color = Color.White,
           )
           Icon(
             imageVector = Icons.Rounded.Close,
             contentDescription =
               if (appLanguage == AppLanguage.EN) "Close fullscreen"
               else "Zavřít celou obrazovku",
-            tint = DashTextSecondary,
+            tint = Color.White.copy(alpha = 0.8f),
             modifier = Modifier.size(16.dp),
           )
         }
@@ -1093,12 +1153,19 @@ fun DashboardScreen(
           onSelectWeatherProvider = { viewModel.selectWeatherProvider(it) },
           inactivityRemainingSec = settingsRemainingSec,
           inactivityTotalSec = settingsTimeoutSec,
+          isTimerPaused = isSettingsTimerPaused,
+          onSetTimerPause = { key, paused -> viewModel.setSettingsTimerPause(key, paused) },
           weatherLocation = weatherLocation,
           weatherToggles = weatherToggles,
           savedWeatherLocations = savedWeatherLocations,
           locationSearchResults = locationSearchResults,
           isSearchingLocations = isSearchingLocations,
           locationSearchError = locationSearchError,
+          useDeviceWeatherLocation = useDeviceWeatherLocation,
+          isResolvingDeviceLocation = isResolvingDeviceLocation,
+          deviceLocationError = deviceLocationError,
+          onToggleUseDeviceWeatherLocation = { viewModel.setUseDeviceWeatherLocation(it) },
+          onDetectDeviceLocation = { viewModel.detectAndSelectDeviceWeatherLocation() },
           cameras = cameras,
           cameraDisplayCount = cameraDisplayCount,
           onSelectCameraDisplayCount = { viewModel.setCameraDisplayCount(it) },
@@ -1109,13 +1176,15 @@ fun DashboardScreen(
           onvifStatusMessage = onvifStatusMessage,
           onCameraTabChanged = { isCamTab -> viewModel.setSettingsCameraTabActive(isCamTab) },
           onUserActivity = { viewModel.resetSettingsInactivityTimer() },
-          onClose = { viewModel.closeSettings() },
+          onClose = {
+            viewModel.closeSettings()
+          },
           onSearchLocations = { viewModel.searchLocations(it) },
           onSelectLocation = { viewModel.selectWeatherLocation(it) },
           onSaveWeatherLocation = { viewModel.saveWeatherCity(it) },
           onRemoveSavedWeatherLocation = { viewModel.removeSavedWeatherCity(it) },
           onUpdateWeatherToggles = { viewModel.updateWeatherToggles(it) },
-          onScanOnvif = { viewModel.scanOnvifCameras() },
+          onScanOnvif = { customSubnets -> viewModel.scanOnvifCameras(customSubnets) },
           onAssignDiscoveredCamera = { cam, idx, user, pass, ch ->
             viewModel.assignDiscoveredCameraToSlot(cam, idx, user, pass, ch)
           },
@@ -1198,6 +1267,7 @@ fun DashboardScreen(
           onPreviewIntercomRingtone = { preset, vol -> viewModel.previewIntercomRingtone(preset, vol) },
           onUpdateIntercomRingtoneVolume = { viewModel.updateIntercomRingtoneVolume(it) },
           onToggleIntercomAutoAnswer = { viewModel.toggleIntercomAutoAnswer(it) },
+          customLanSubnets = customLanSubnets,
         )
       }
 
@@ -1280,7 +1350,7 @@ private fun ClockAndMenuColumn(
     val timeColor =
       when (clockStyle) {
         ClockStylePreset.ACCENT_TINT -> palette.accentBright
-        else -> DashTextPrimary
+        else -> palette.textPrimary
       }
 
     if (isHorizontalStrip) {
@@ -1327,7 +1397,7 @@ private fun ClockAndMenuColumn(
             fontSize = dateSize,
             lineHeight = (dateSize.value + 2f).sp,
             fontWeight = FontWeight.SemiBold,
-            color = DashTextPrimary.copy(alpha = 0.88f),
+            color = palette.textPrimary.copy(alpha = 0.88f),
             maxLines = 2,
             modifier = Modifier.testTag("dashboard_date"),
           )
@@ -1345,6 +1415,7 @@ private fun ClockAndMenuColumn(
           MenuTriggerButton(
             accent = palette.accent,
             accentBright = palette.accentBright,
+            onAccent = palette.onAccent,
             compact = false,
             onClick = onMenuClick,
             modifier = Modifier.width(56.dp).height(48.dp),
@@ -1423,7 +1494,7 @@ private fun ClockAndMenuColumn(
               fontSize = dateFontSize,
               lineHeight = (dateFontSize.value + 2.5f).sp,
               fontWeight = FontWeight.SemiBold,
-              color = DashTextPrimary.copy(alpha = 0.88f),
+              color = palette.textPrimary.copy(alpha = 0.88f),
               textAlign = TextAlign.Center,
               maxLines = 2,
               modifier = Modifier.testTag("dashboard_date"),
@@ -1440,6 +1511,7 @@ private fun ClockAndMenuColumn(
           MenuTriggerButton(
             accent = palette.accent,
             accentBright = palette.accentBright,
+            onAccent = palette.onAccent,
             compact = isCompactClockCol,
             onClick = onMenuClick,
             modifier = Modifier.width(48.dp).height(48.dp),
@@ -1459,6 +1531,7 @@ private fun ClockAndMenuColumn(
 private fun MenuTriggerButton(
   accent: Color,
   accentBright: Color,
+  onAccent: Color = Color.White,
   compact: Boolean = false,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1483,7 +1556,7 @@ private fun MenuTriggerButton(
             Modifier.width(if (compact) 21.dp else 26.dp)
               .height(if (compact) 2.5.dp else 3.dp)
               .clip(RoundedCornerShape(2.dp))
-              .background(Color.White)
+              .background(onAccent)
         )
       }
     }
@@ -1500,10 +1573,10 @@ private fun BatteryStatusBadge(
   val pct = batteryStatus.levelPercent.coerceIn(0, 100)
   val fillColor =
     when {
-      batteryStatus.isCharging -> LiveEmerald
-      pct <= 15 -> OfflineRed
-      pct <= 35 -> TempAmber
-      else -> LiveEmerald
+      batteryStatus.isCharging -> palette.statusSuccess
+      pct <= 15 -> palette.statusDanger
+      pct <= 35 -> palette.statusWarning
+      else -> palette.statusSuccess
     }
 
   Column(
@@ -1526,7 +1599,7 @@ private fun BatteryStatusBadge(
         val bodyHeight = size.height
         val strokePx = 1.4.dp.toPx()
         drawRoundRect(
-          color = DashTextPrimary.copy(alpha = 0.85f),
+          color = palette.textPrimary.copy(alpha = 0.85f),
           topLeft = Offset(0f, 0f),
           size = Size(bodyWidth, bodyHeight),
           cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
@@ -1534,7 +1607,7 @@ private fun BatteryStatusBadge(
         )
         // Battery cap nub
         drawRoundRect(
-          color = DashTextPrimary.copy(alpha = 0.85f),
+          color = palette.textPrimary.copy(alpha = 0.85f),
           topLeft = Offset(bodyWidth + 0.8.dp.toPx(), bodyHeight * 0.27f),
           size = Size(2.2.dp.toPx(), bodyHeight * 0.46f),
           cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
@@ -1556,7 +1629,7 @@ private fun BatteryStatusBadge(
         Icon(
           imageVector = Icons.Rounded.Bolt,
           contentDescription = null,
-          tint = TempAmber,
+          tint = palette.statusWarning,
           modifier = Modifier.size(if (compact) 11.dp else 14.dp),
         )
       }
@@ -1568,7 +1641,7 @@ private fun BatteryStatusBadge(
       fontWeight = FontWeight.Bold,
       fontSize = if (compact) 10.sp else 11.sp,
       lineHeight = if (compact) 11.sp else 13.sp,
-      color = DashTextPrimary,
+      color = palette.textPrimary,
       maxLines = 1,
       softWrap = false,
     )

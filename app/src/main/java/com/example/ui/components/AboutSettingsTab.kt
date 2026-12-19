@@ -43,10 +43,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
-import com.example.ui.theme.DashTextMuted
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
 import com.example.ui.theme.tr
@@ -62,7 +58,7 @@ fun AboutSettingsTab(
   val palette = LocalDashPalette.current
   val lang = LocalAppLanguage.current
   val context = LocalContext.current
-  val versionLabel = BuildConfig.VERSION_NAME.ifBlank { "1.4" }
+  val versionLabel = BuildConfig.VERSION_NAME.ifBlank { "1.5" }
 
   fun openExternalUrl(url: String) {
     onUserActivity()
@@ -101,7 +97,7 @@ fun AboutSettingsTab(
             Icon(
               imageVector = Icons.Rounded.Videocam,
               contentDescription = null,
-              tint = Color.White,
+              tint = palette.onAccent,
               modifier = Modifier.size(22.dp),
             )
           }
@@ -109,13 +105,13 @@ fun AboutSettingsTab(
             Text(
               text = "CamPanel",
               style = MaterialTheme.typography.titleLarge,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
               fontWeight = FontWeight.Bold,
             )
             Text(
               text = "${tr(lang, "Verze", "Version")}: $versionLabel",
               style = MaterialTheme.typography.labelLarge,
-              color = LiveEmerald,
+              color = palette.statusSuccess,
               fontWeight = FontWeight.SemiBold,
               modifier = Modifier.testTag("about_version_text"),
             )
@@ -134,11 +130,11 @@ fun AboutSettingsTab(
             text =
               tr(
                 lang,
-                "Domácí panel pro sledování IP kamer a NVR (Hikvision, TP-Link Tapo & VIGI, Dahua, EseeCloud, XMEye, Reolink, Uniview, UniFi, Synology, ONVIF, RTSP/RTSPS, RTMP/RTMPS, HTTP/MJPEG/HLS/DASH, UDP/RTP, LSC / SmartLife), předpovědi počasí s radarovou mapou, online rádia a kontinuálního i pohybového nahrávání.",
-                "Smart home panel for IP cameras & NVRs (Hikvision, TP-Link Tapo & VIGI, Dahua, EseeCloud, XMEye, Reolink, Uniview, UniFi, Synology, ONVIF, RTSP/RTSPS, RTMP/RTMPS, HTTP/MJPEG/HLS/DASH, UDP/RTP, LSC / SmartLife), weather forecast & live radar map, online radio, and continuous or motion MP4 recording.",
+                "Domácí panel pro IP kamery a NVR (Hikvision, Tapo, Dahua, EseeCloud, XMEye, Reolink, ONVIF, RTSP), předpověď počasí s radarem, online rádio, interkom a widgety na plochu.",
+                "Home dashboard for IP cameras & NVRs (Hikvision, Tapo, Dahua, EseeCloud, XMEye, Reolink, ONVIF, RTSP), weather forecast & radar, online radio, intercom, and home screen widgets.",
               ),
             style = MaterialTheme.typography.bodyMedium,
-            color = DashTextSecondary,
+            color = palette.textSecondary,
           )
         }
       }
@@ -167,7 +163,7 @@ fun AboutSettingsTab(
           Text(
             text = tr(lang, "Odkazy a aktualizace", "Links & Updates"),
             style = MaterialTheme.typography.titleMedium,
-            color = DashTextPrimary,
+            color = palette.textPrimary,
             fontWeight = FontWeight.SemiBold,
           )
         }
@@ -184,7 +180,7 @@ fun AboutSettingsTab(
 
         AboutLinkCard(
           icon = Icons.Rounded.Code,
-          accentColor = LiveEmerald,
+          accentColor = palette.statusSuccess,
           title = "GitHub – Releases",
           subtitle = tr(lang, "Nejnovější verze APK a zdrojové kódy", "Latest APK releases & source code"),
           url = ABOUT_GITHUB_RELEASES_URL,
@@ -200,7 +196,7 @@ fun AboutSettingsTab(
             "Tap a link card to open it in your device browser.",
           ),
           style = MaterialTheme.typography.labelSmall,
-          color = DashTextMuted,
+          color = palette.textMuted,
         )
       }
     }
@@ -269,7 +265,7 @@ private fun AboutLinkCard(
       Text(
         text = title,
         style = MaterialTheme.typography.titleMedium,
-        color = DashTextPrimary,
+        color = palette.textPrimary,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -277,7 +273,7 @@ private fun AboutLinkCard(
       Text(
         text = subtitle,
         style = MaterialTheme.typography.labelMedium,
-        color = DashTextSecondary,
+        color = palette.textSecondary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )

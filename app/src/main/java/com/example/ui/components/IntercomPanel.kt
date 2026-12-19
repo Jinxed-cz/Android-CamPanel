@@ -44,14 +44,9 @@ import com.example.model.IntercomContact
 import com.example.model.IntercomDndMath
 import com.example.model.IntercomPeerLiveStatus
 import com.example.model.IntercomSettings
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 
 /**
@@ -120,7 +115,7 @@ fun IntercomPanel(
             style = MaterialTheme.typography.titleMedium,
             fontSize = if (isCompactHeight) 13.5.sp else 15.sp,
             fontWeight = FontWeight.Bold,
-            color = DashTextPrimary,
+            color = palette.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -131,10 +126,10 @@ fun IntercomPanel(
             style = MaterialTheme.typography.labelSmall,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
-            color = LiveEmerald,
+            color = palette.statusSuccess,
             modifier =
               Modifier.clip(RoundedCornerShape(4.dp))
-                .background(LiveEmerald.copy(alpha = 0.16f))
+                .background(palette.statusSuccess.copy(alpha = 0.16f))
                 .padding(horizontal = 4.dp, vertical = 1.dp),
           )
         }
@@ -166,7 +161,7 @@ fun IntercomPanel(
                   "No paired intercoms. Pair devices in Menu → Intercom.",
                 ),
               style = MaterialTheme.typography.labelSmall,
-              color = DashTextSecondary,
+              color = palette.textSecondary,
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
@@ -175,7 +170,7 @@ fun IntercomPanel(
           orderedContacts.forEach { contact ->
             val live = peerStatuses[contact.deviceId]
             val isGreenActive = live?.isAvailableForCall == true
-            val handsetColor = if (isGreenActive) LiveEmerald else OfflineRed
+            val handsetColor = if (isGreenActive) palette.statusSuccess else palette.statusDanger
 
             Row(
               modifier =
@@ -187,7 +182,7 @@ fun IntercomPanel(
                   )
                   .border(
                     1.dp,
-                    if (isGreenActive) LiveEmerald.copy(alpha = 0.52f) else palette.surfaceBorder,
+                    if (isGreenActive) palette.statusSuccess.copy(alpha = 0.52f) else palette.surfaceBorder,
                     RoundedCornerShape(8.dp),
                   )
                   .clickable { onCallContact(contact) }
@@ -202,7 +197,7 @@ fun IntercomPanel(
                 fontSize = if (isNarrowWidth) 12.5.sp else 13.5.sp,
                 lineHeight = 14.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -236,8 +231,13 @@ fun IntercomPanel(
           colors =
             ButtonDefaults.buttonColors(
               containerColor =
-                if (isDndActive) OfflineRed.copy(alpha = 0.24f) else palette.surfaceElevated,
-              contentColor = if (isDndActive) Color(0xFFFCA5A5) else DashTextPrimary,
+                if (isDndActive) palette.statusDanger.copy(alpha = 0.20f) else palette.surfaceElevated,
+              contentColor =
+                if (isDndActive) {
+                  if (palette.isLight) palette.statusDanger else Color(0xFFFCA5A5)
+                } else {
+                  palette.textPrimary
+                },
             ),
           shape = RoundedCornerShape(8.dp),
           contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp),
@@ -246,7 +246,7 @@ fun IntercomPanel(
               .heightIn(min = 48.dp)
               .border(
                 1.dp,
-                if (isDndActive) OfflineRed else palette.surfaceBorder,
+                if (isDndActive) palette.statusDanger else palette.surfaceBorder,
                 RoundedCornerShape(8.dp),
               )
               .testTag("intercom_dnd_button"),
@@ -254,7 +254,7 @@ fun IntercomPanel(
           Icon(
             imageVector = Icons.Rounded.DoNotDisturbOn,
             contentDescription = null,
-            tint = if (isDndActive) OfflineRed else DashTextSecondary,
+            tint = if (isDndActive) palette.statusDanger else palette.textSecondary,
             modifier = Modifier.size(14.dp),
           )
           Spacer(Modifier.width(3.dp))
@@ -273,7 +273,7 @@ fun IntercomPanel(
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = OfflineRed,
+                color = palette.statusDanger,
                 maxLines = 1,
                 softWrap = false,
               )
@@ -286,9 +286,9 @@ fun IntercomPanel(
           colors =
             ButtonDefaults.buttonColors(
               containerColor =
-                if (intercomSettings.silentMode) TempAmber.copy(alpha = 0.22f)
+                if (intercomSettings.silentMode) palette.statusWarning.copy(alpha = 0.22f)
                 else palette.surfaceElevated,
-              contentColor = if (intercomSettings.silentMode) TempAmber else DashTextPrimary,
+              contentColor = if (intercomSettings.silentMode) palette.statusWarning else palette.textPrimary,
             ),
           shape = RoundedCornerShape(8.dp),
           contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp),
@@ -297,7 +297,7 @@ fun IntercomPanel(
               .heightIn(min = 48.dp)
               .border(
                 1.dp,
-                if (intercomSettings.silentMode) TempAmber else palette.surfaceBorder,
+                if (intercomSettings.silentMode) palette.statusWarning else palette.surfaceBorder,
                 RoundedCornerShape(8.dp),
               )
               .testTag("intercom_silent_button"),
@@ -305,7 +305,7 @@ fun IntercomPanel(
           Icon(
             imageVector = Icons.Rounded.NotificationsOff,
             contentDescription = null,
-            tint = if (intercomSettings.silentMode) TempAmber else DashTextSecondary,
+            tint = if (intercomSettings.silentMode) palette.statusWarning else palette.textSecondary,
             modifier = Modifier.size(14.dp),
           )
           Spacer(Modifier.width(3.dp))

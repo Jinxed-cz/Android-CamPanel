@@ -80,14 +80,9 @@ import com.example.model.IntercomCallState
 import com.example.model.IntercomContact
 import com.example.model.IntercomPeerLiveStatus
 import com.example.model.MAX_CONFERENCE_REMOTE_PEERS
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -179,14 +174,14 @@ fun IntercomCallOverlay(
               Text(
                 text = tr(lang, "Volám na interkom…", "Calling intercom…"),
                 style = MaterialTheme.typography.titleMedium,
-                color = DashTextSecondary,
+                color = palette.textSecondary,
               )
               Spacer(Modifier.height(4.dp))
               Text(
                 text = callState.peerName,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -194,7 +189,7 @@ fun IntercomCallOverlay(
 
             Button(
               onClick = onHangUp,
-              colors = ButtonDefaults.buttonColors(containerColor = OfflineRed),
+              colors = ButtonDefaults.buttonColors(containerColor = palette.statusDanger),
               shape = RoundedCornerShape(12.dp),
               contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
               modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("intercom_outgoing_hangup"),
@@ -219,7 +214,7 @@ fun IntercomCallOverlay(
               .widthIn(max = 540.dp)
               .clip(RoundedCornerShape(18.dp))
               .background(palette.surface)
-              .border(2.dp, LiveEmerald.copy(alpha = 0.75f), RoundedCornerShape(18.dp))
+              .border(2.dp, palette.statusSuccess.copy(alpha = 0.75f), RoundedCornerShape(18.dp))
               .padding(20.dp)
               .testTag("intercom_incoming_dialog"),
         ) {
@@ -232,14 +227,14 @@ fun IntercomCallOverlay(
               modifier =
                 Modifier.size(66.dp)
                   .clip(CircleShape)
-                  .background(LiveEmerald.copy(alpha = 0.2f))
-                  .border(1.5.dp, LiveEmerald, CircleShape),
+                  .background(palette.statusSuccess.copy(alpha = 0.2f))
+                  .border(1.5.dp, palette.statusSuccess, CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = Icons.Rounded.Videocam,
                 contentDescription = null,
-                tint = LiveEmerald,
+                tint = palette.statusSuccess,
                 modifier = Modifier.size(34.dp),
               )
             }
@@ -248,7 +243,7 @@ fun IntercomCallOverlay(
               Text(
                 text = tr(lang, "Příchozí videohovor", "Incoming video call"),
                 style = MaterialTheme.typography.titleMedium,
-                color = LiveEmerald,
+                color = palette.statusSuccess,
                 fontWeight = FontWeight.SemiBold,
               )
               Spacer(Modifier.height(4.dp))
@@ -256,7 +251,7 @@ fun IntercomCallOverlay(
                 text = callState.peerName,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -269,13 +264,13 @@ fun IntercomCallOverlay(
                   Icon(
                     imageVector = Icons.Rounded.NotificationsOff,
                     contentDescription = null,
-                    tint = TempAmber,
+                    tint = palette.statusWarning,
                     modifier = Modifier.size(14.dp),
                   )
                   Text(
                     text = tr(lang, "Tichý režim — vyzvánění ztlumeno", "Silent mode — ringtone muted"),
                     style = MaterialTheme.typography.labelSmall,
-                    color = TempAmber,
+                    color = palette.statusWarning,
                   )
                 }
               }
@@ -287,7 +282,7 @@ fun IntercomCallOverlay(
             ) {
               Button(
                 onClick = onDeclineCall,
-                colors = ButtonDefaults.buttonColors(containerColor = OfflineRed),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.statusDanger),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("intercom_decline_button"),
               ) {
@@ -303,7 +298,7 @@ fun IntercomCallOverlay(
 
               Button(
                 onClick = onAcceptCall,
-                colors = ButtonDefaults.buttonColors(containerColor = LiveEmerald),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.statusSuccess),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("intercom_accept_button"),
               ) {
@@ -509,7 +504,7 @@ private fun ActiveVideoCallView(
           Text(
             text = tr(lang, "Navazování spojení…", "Connecting…"),
             style = MaterialTheme.typography.titleMedium,
-            color = DashTextSecondary,
+            color = Color(0xFF94A3B8),
           )
         }
       }
@@ -528,7 +523,7 @@ private fun ActiveVideoCallView(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Box(
-        modifier = Modifier.size(10.dp).clip(CircleShape).background(LiveEmerald)
+        modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF10B981))
       )
       Text(
         text =
@@ -548,7 +543,7 @@ private fun ActiveVideoCallView(
         fontFamily = JetBrainsMonoFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 13.sp,
-        color = LiveEmerald,
+        color = Color(0xFF10B981),
       )
     }
 
@@ -562,7 +557,7 @@ private fun ActiveVideoCallView(
             .widthIn(max = 520.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF0F172A).copy(alpha = 0.94f))
-            .border(1.5.dp, LiveEmerald, RoundedCornerShape(14.dp))
+            .border(1.5.dp, Color(0xFF10B981), RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("intercom_pending_join_banner"),
         verticalAlignment = Alignment.CenterVertically,
@@ -571,7 +566,7 @@ private fun ActiveVideoCallView(
         Icon(
           imageVector = Icons.Rounded.Call,
           contentDescription = null,
-          tint = LiveEmerald,
+          tint = Color(0xFF10B981),
           modifier = Modifier.size(20.dp),
         )
         Text(
@@ -585,7 +580,7 @@ private fun ActiveVideoCallView(
         )
         Button(
           onClick = onAcceptPendingJoin,
-          colors = ButtonDefaults.buttonColors(containerColor = LiveEmerald),
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
           shape = RoundedCornerShape(10.dp),
           contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
           modifier = Modifier.heightIn(min = 48.dp).testTag("intercom_accept_join_button"),
@@ -594,7 +589,7 @@ private fun ActiveVideoCallView(
         }
         Button(
           onClick = onDeclinePendingJoin,
-          colors = ButtonDefaults.buttonColors(containerColor = OfflineRed),
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
           shape = RoundedCornerShape(10.dp),
           contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
           modifier = Modifier.heightIn(min = 48.dp).testTag("intercom_decline_join_button"),
@@ -633,7 +628,7 @@ private fun ActiveVideoCallView(
             .padding(bottom = 76.dp, start = 16.dp, end = 16.dp)
             .widthIn(max = 420.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0F172A).copy(alpha = 0.95f))
+            .background(palette.surface.copy(alpha = 0.96f))
             .border(1.dp, palette.accentBright.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
             .padding(12.dp)
             .testTag("intercom_invite_picker"),
@@ -648,7 +643,7 @@ private fun ActiveVideoCallView(
             text = tr(lang, "Přidat účastníka do hovoru", "Add participant to call"),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = DashTextPrimary,
+            color = palette.textPrimary,
           )
           IconButton(
             onClick = { showInvitePicker = false },
@@ -657,14 +652,14 @@ private fun ActiveVideoCallView(
             Icon(
               imageVector = Icons.Rounded.Close,
               contentDescription = tr(lang, "Zavřít", "Close"),
-              tint = DashTextSecondary,
+              tint = palette.textSecondary,
             )
           }
         }
         invitableContacts.forEach { contact ->
           val live = peerStatuses[contact.deviceId]
           val isGreen = live?.isAvailableForCall == true
-          val handsetColor = if (isGreen) LiveEmerald else OfflineRed
+          val handsetColor = if (isGreen) palette.statusSuccess else palette.statusDanger
           Row(
             modifier =
               Modifier.fillMaxWidth()
@@ -673,7 +668,7 @@ private fun ActiveVideoCallView(
                 .background(if (isGreen) palette.surfaceElevated else palette.surfaceElevated.copy(alpha = 0.5f))
                 .border(
                   1.dp,
-                  if (isGreen) LiveEmerald.copy(alpha = 0.5f) else palette.surfaceBorder,
+                  if (isGreen) palette.statusSuccess.copy(alpha = 0.5f) else palette.surfaceBorder,
                   RoundedCornerShape(10.dp),
                 )
                 .clickable(enabled = isGreen) {
@@ -689,7 +684,7 @@ private fun ActiveVideoCallView(
               text = contact.name,
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.SemiBold,
-              color = if (isGreen) DashTextPrimary else DashTextSecondary,
+              color = if (isGreen) palette.textPrimary else palette.textSecondary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f),
@@ -726,7 +721,7 @@ private fun ActiveVideoCallView(
         colors =
           ButtonDefaults.buttonColors(
             containerColor =
-              if (callState.isMicMuted) TempAmber.copy(alpha = 0.88f)
+              if (callState.isMicMuted) Color(0xFFD97706)
               else Color.Black.copy(alpha = 0.72f),
             contentColor = Color.White,
           ),
@@ -759,7 +754,7 @@ private fun ActiveVideoCallView(
             ButtonDefaults.buttonColors(
               containerColor =
                 if (showInvitePicker) palette.accent else Color.Black.copy(alpha = 0.72f),
-              contentColor = Color.White,
+              contentColor = if (showInvitePicker) palette.onAccent else Color.White,
             ),
           shape = RoundedCornerShape(24.dp),
           modifier =
@@ -770,7 +765,7 @@ private fun ActiveVideoCallView(
           Icon(
             imageVector = Icons.Rounded.PersonAdd,
             contentDescription = tr(lang, "Přidat účastníka", "Add participant"),
-            tint = Color.White,
+            tint = if (showInvitePicker) palette.onAccent else Color.White,
           )
           Spacer(Modifier.width(6.dp))
           Text(
@@ -782,7 +777,7 @@ private fun ActiveVideoCallView(
 
       Button(
         onClick = onHangUp,
-        colors = ButtonDefaults.buttonColors(containerColor = OfflineRed),
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.heightIn(min = 50.dp).testTag("intercom_active_hangup"),
       ) {
@@ -821,7 +816,7 @@ private fun ParticipantVideoTile(
         .background(Color(0xFF0E1625))
         .border(
           1.dp,
-          if (participant.isConnecting) TempAmber.copy(alpha = 0.7f) else palette.surfaceBorder,
+          if (participant.isConnecting) Color(0xFFF59E0B).copy(alpha = 0.7f) else palette.surfaceBorder,
           RoundedCornerShape(12.dp),
         )
         .testTag("intercom_participant_tile_${participant.deviceId}"),
@@ -842,7 +837,7 @@ private fun ParticipantVideoTile(
         Icon(
           imageVector = if (participant.isConnecting) Icons.Rounded.Call else Icons.Rounded.Videocam,
           contentDescription = null,
-          tint = if (participant.isConnecting) TempAmber else palette.accentBright,
+          tint = if (participant.isConnecting) Color(0xFFF59E0B) else Color(0xFF93C5FD),
           modifier = Modifier.size(38.dp),
         )
         Spacer(Modifier.height(8.dp))
@@ -850,7 +845,7 @@ private fun ParticipantVideoTile(
           text = participant.name,
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
-          color = DashTextPrimary,
+          color = Color.White,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -860,7 +855,7 @@ private fun ParticipantVideoTile(
             if (participant.isConnecting) tr(lang, "Připojování…", "Calling…")
             else tr(lang, "Čekání na obraz…", "Waiting for video…"),
           style = MaterialTheme.typography.labelMedium,
-          color = if (participant.isConnecting) TempAmber else DashTextSecondary,
+          color = if (participant.isConnecting) Color(0xFFF59E0B) else Color(0xFFCBD5E1),
         )
       }
     }
@@ -881,7 +876,7 @@ private fun ParticipantVideoTile(
           modifier =
             Modifier.size(8.dp)
               .clip(CircleShape)
-              .background(if (participant.isConnecting) TempAmber else LiveEmerald)
+              .background(if (participant.isConnecting) Color(0xFFF59E0B) else Color(0xFF10B981))
         )
         Text(
           text = participant.name,
@@ -898,7 +893,7 @@ private fun ParticipantVideoTile(
           Icon(
             imageVector = Icons.Rounded.Close,
             contentDescription = tr(lang, "Odpojit ${participant.name}", "Remove ${participant.name}"),
-            tint = OfflineRed,
+            tint = Color(0xFFEF4444),
             modifier = Modifier.size(18.dp),
           )
         }
@@ -932,7 +927,7 @@ private fun SelfCameraGridTile(
         Icon(
           imageVector = Icons.Rounded.Videocam,
           contentDescription = null,
-          tint = DashTextSecondary,
+          tint = Color(0xFFCBD5E1),
         )
       }
     }
@@ -1064,7 +1059,7 @@ private fun FrontCameraCapturePreview(
       Icon(
         imageVector = Icons.Rounded.Videocam,
         contentDescription = null,
-        tint = DashTextSecondary,
+        tint = Color(0xFFCBD5E1),
       )
     }
   } else {

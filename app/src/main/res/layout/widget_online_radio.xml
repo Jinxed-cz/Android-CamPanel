@@ -100,16 +100,14 @@
     </RelativeLayout>
 
     <!-- Thin Volume Progress Bar -->
-    <ProgressBar
+    <ImageView
         android:id="@+id/widget_radio_volume_bar"
-        style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="3dp"
+        android:layout_height="4dp"
         android:layout_marginTop="5dp"
         android:layout_marginBottom="5dp"
-        android:max="100"
-        android:progress="50"
-        android:progressDrawable="@drawable/widget_progress_bar" />
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
 
     <!-- BOTTOM HALF: Volume -, Play/Stop, Volume + -->
     <LinearLayout
@@ -128,6 +126,7 @@
             android:focusable="true">
 
             <ImageView
+                android:id="@+id/widget_radio_vol_down_icon"
                 android:layout_width="20dp"
                 android:layout_height="20dp"
                 android:layout_gravity="center"
@@ -174,6 +173,7 @@
             android:focusable="true">
 
             <ImageView
+                android:id="@+id/widget_radio_vol_up_icon"
                 android:layout_width="20dp"
                 android:layout_height="20dp"
                 android:layout_gravity="center"

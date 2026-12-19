@@ -61,14 +61,10 @@ import com.example.model.AppLanguage
 import com.example.model.WeatherMetricToggle
 import com.example.model.WeatherProvider
 import com.example.model.WeatherUiState
-import com.example.ui.theme.DashTextMuted
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
 import com.example.ui.theme.LocalWeatherGraphPalette
-import com.example.ui.theme.OfflineRed
 import com.example.ui.theme.WeatherGraphPalette
 import com.example.ui.theme.tr
 import java.time.Duration
@@ -140,7 +136,7 @@ fun AladinWeatherPanel(
         Text(
           text = locationName,
           style = MaterialTheme.typography.titleMedium,
-          color = DashTextPrimary,
+          color = palette.textPrimary,
           maxLines = 1,
           softWrap = false,
           overflow = TextOverflow.Ellipsis,
@@ -174,7 +170,7 @@ fun AladinWeatherPanel(
         Text(
           text = statusLabel,
           style = MaterialTheme.typography.labelSmall,
-          color = DashTextMuted,
+          color = palette.textMuted,
           maxLines = 1,
           softWrap = false,
         )
@@ -206,7 +202,7 @@ fun AladinWeatherPanel(
             Text(
               text = weatherState.message,
               style = MaterialTheme.typography.bodyMedium,
-              color = OfflineRed,
+              color = palette.statusDanger,
             )
           }
         }
@@ -224,6 +220,7 @@ fun AladinWeatherPanel(
 
 @Composable
 private fun MetricLegendRow(toggles: WeatherMetricToggle, modifier: Modifier = Modifier) {
+  val dashPalette = LocalDashPalette.current
   val weatherPalette = LocalWeatherGraphPalette.current
   val lang = LocalAppLanguage.current
   Row(
@@ -232,20 +229,27 @@ private fun MetricLegendRow(toggles: WeatherMetricToggle, modifier: Modifier = M
     verticalAlignment = Alignment.CenterVertically,
   ) {
     if (toggles.showTemperature) LegendDot("°C", weatherPalette.tempWarm)
-    if (toggles.showRain) LegendDot(tr(lang, "Déšť", "Rain"), Color(0xFF38BDF8))
-    if (toggles.showSnow) LegendDot(tr(lang, "Sníh", "Snow"), Color.White)
+    if (toggles.showRain) LegendDot(tr(lang, "Déšť", "Rain"), weatherPalette.rainBar)
+    if (toggles.showSnow) {
+      LegendDot(
+        tr(lang, "Sníh", "Snow"),
+        if (dashPalette.isLight) weatherPalette.snowBar else Color.White,
+      )
+    }
     if (toggles.showPressure) LegendDot("hPa", weatherPalette.pressureLine)
   }
 }
 
 @Composable
 private fun LegendDot(label: String, color: Color) {
+  val dashPalette = LocalDashPalette.current
+  val labelColor = if (dashPalette.isLight) dashPalette.textPrimary else Color(0xFFCBD5E1)
   Row(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(3.dp),
   ) {
     Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(color))
-    Text(text = label, style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
+    Text(text = label, style = MaterialTheme.typography.labelSmall, color = labelColor)
   }
 }
 
@@ -331,7 +335,7 @@ private fun DaySummaryStrip(
 ) {
   val dashPalette = LocalDashPalette.current
   val weatherPalette = LocalWeatherGraphPalette.current
-  val (icon, iconTint) = wmoWeatherIcon(summary.dominantWeatherCode, weatherPalette)
+  val (icon, iconTint) = wmoWeatherIcon(summary.dominantWeatherCode, weatherPalette, dashPalette.textSecondary, dashPalette.isLight)
   val density = LocalDensity.current
   val textMeasurer = rememberTextMeasurer()
   val titleStyle =
@@ -428,7 +432,7 @@ private fun DaySummaryStrip(
           Text(
             text = summary.title,
             style = titleStyle,
-            color = DashTextPrimary,
+            color = dashPalette.textPrimary,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -436,7 +440,7 @@ private fun DaySummaryStrip(
           Text(
             text = summary.dateShort,
             style = baseDateStyle,
-            color = DashTextPrimary.copy(alpha = 0.88f),
+            color = dashPalette.textPrimary.copy(alpha = 0.88f),
             fontSize = fittedDateFontSp.sp,
             lineHeight = (fittedDateFontSp + 1f).sp,
             maxLines = 1,
@@ -448,7 +452,11 @@ private fun DaySummaryStrip(
       Column(horizontalAlignment = Alignment.End) {
         if (toggles.showTemperature) {
           val tempTint =
-            if (summary.maxTempC < 0.0) weatherPalette.tempColdTop else weatherPalette.tempWarm
+            if (dashPalette.isLight) {
+              if (summary.maxTempC < 0.0) dashPalette.statusInfo else dashPalette.statusWarning
+            } else {
+              if (summary.maxTempC < 0.0) weatherPalette.tempColdTop else weatherPalette.tempWarm
+            }
           Text(
             text = tempText,
             style = baseTempStyle,
@@ -466,10 +474,16 @@ private fun DaySummaryStrip(
         ) {
           if (toggles.showRain) {
             val hasRain = summary.totalRainMm >= 0.1
+            val rainTextColor =
+              if (dashPalette.isLight) {
+                if (hasRain) dashPalette.statusInfo else dashPalette.textSecondary
+              } else {
+                if (hasRain) Color(0xFF7DD3FC) else weatherPalette.rainBar.copy(alpha = 0.85f)
+              }
             Text(
               text = String.format(Locale.US, "%.1fmm", summary.totalRainMm),
               style = MaterialTheme.typography.labelSmall,
-              color = if (hasRain) Color(0xFF7DD3FC) else weatherPalette.rainBar.copy(alpha = 0.85f),
+              color = rainTextColor,
               fontSize = 11.5.sp,
               lineHeight = 13.sp,
               fontWeight = if (hasRain) FontWeight.Bold else FontWeight.SemiBold,
@@ -477,10 +491,12 @@ private fun DaySummaryStrip(
           }
           if (toggles.showSnow && (summary.totalSnowCm > 0.0 || !toggles.showRain)) {
             val hasSnow = summary.totalSnowCm >= 0.1
+            val snowTextColor =
+              if (dashPalette.isLight) dashPalette.statusInfo else weatherPalette.snowBar
             Text(
               text = String.format(Locale.US, "%.1fcm", summary.totalSnowCm),
               style = MaterialTheme.typography.labelSmall,
-              color = weatherPalette.snowBar,
+              color = snowTextColor,
               fontSize = 11.5.sp,
               lineHeight = 13.sp,
               fontWeight = if (hasSnow) FontWeight.Bold else FontWeight.SemiBold,
@@ -729,19 +745,22 @@ private fun AladinMeteogramCanvas(
     }
   val textMeasurer = rememberTextMeasurer()
 
-  // High-visibility cyan/cobalt rain & bright ice-white snow colors
-  val rainHighlightColor = Color(0xFF7DD3FC)
-  val rainTopColor = Color(0xFF38BDF8)
-  val rainBottomColor = Color(0xFF1E40AF)
-  val snowBrightColor = Color.White
-  val snowBottomColor = Color(0xFFBAE6FD)
+  val isLightChart = dashPalette.isLight
+  val rainHighlightColor = if (isLightChart) weatherPalette.rainBar else Color(0xFF7DD3FC)
+  val rainTopColor = if (isLightChart) weatherPalette.rainBar.copy(alpha = 0.85f) else Color(0xFF38BDF8)
+  val rainBottomColor = if (isLightChart) weatherPalette.tempColdBottom else Color(0xFF1E40AF)
+  val snowBrightColor = if (isLightChart) weatherPalette.snowBar else Color.White
+  val snowBottomColor = if (isLightChart) Color(0xFF94A3B8) else Color(0xFFBAE6FD)
+  val gridLineBaseColor = if (isLightChart) dashPalette.surfaceBorder.copy(alpha = 0.72f) else Color(0xFF1E2D47)
+  val axisLabelDefaultColor = if (isLightChart) dashPalette.textSecondary else Color(0xFFCBD5E1)
+  val sepLineColor = if (isLightChart) dashPalette.surfaceBorder.copy(alpha = 0.85f) else Color(0xFF23324D)
 
   Box(
     modifier =
       modifier
         .clip(RoundedCornerShape(8.dp))
         .background(weatherPalette.chartBackground)
-        .border(1.dp, dashPalette.surfaceBorder.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+        .border(1.dp, dashPalette.surfaceBorder.copy(alpha = if (isLightChart) 0.85f else 0.55f), RoundedCornerShape(8.dp))
   ) {
     Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 5.dp)) {
       val n = points.size
@@ -778,7 +797,7 @@ private fun AladinMeteogramCanvas(
         if (tempGrid.axisMinC < 0.0 && tempGrid.axisMaxC >= 0.0) {
           val yZero = tempToY(0.0)
           drawRect(
-            color = weatherPalette.tempColdBottom.copy(alpha = 0.09f),
+            color = weatherPalette.tempColdBottom.copy(alpha = if (isLightChart) 0.08f else 0.09f),
             topLeft = Offset(chartLeft, yZero),
             size = Size(chartWidth, (chartBottom - yZero).coerceAtLeast(0f)),
           )
@@ -786,7 +805,7 @@ private fun AladinMeteogramCanvas(
         if (tempGrid.axisMaxC > 30.0 && tempGrid.axisMinC <= 30.0) {
           val yThirty = tempToY(30.0)
           drawRect(
-            color = weatherPalette.tempHot.copy(alpha = 0.09f),
+            color = weatherPalette.tempHot.copy(alpha = if (isLightChart) 0.08f else 0.09f),
             topLeft = Offset(chartLeft, chartTop),
             size = Size(chartWidth, (yThirty - chartTop).coerceAtLeast(0f)),
           )
@@ -801,14 +820,14 @@ private fun AladinMeteogramCanvas(
             when {
               isZero -> weatherPalette.tempColdBottom.copy(alpha = 0.80f)
               isHot -> weatherPalette.tempHot.copy(alpha = 0.75f)
-              else -> Color(0xFF1E2D47)
+              else -> gridLineBaseColor
             }
           val labelColor =
             when {
               isZero -> weatherPalette.tempColdBottom
               isHot -> weatherPalette.tempHot
               deg < 0 -> weatherPalette.tempColdBottom.copy(alpha = 0.90f)
-              else -> DashTextSecondary
+              else -> axisLabelDefaultColor
             }
 
           drawLine(
@@ -842,7 +861,7 @@ private fun AladinMeteogramCanvas(
         }
       } else {
         drawLine(
-          Color(0xFF172236),
+          gridLineBaseColor,
           Offset(chartLeft, chartTop + chartHeight * 0.5f),
           Offset(chartRight, chartTop + chartHeight * 0.5f),
           strokeWidth = 1f,
@@ -850,15 +869,14 @@ private fun AladinMeteogramCanvas(
       }
 
       // Day separator lines at 1/3 and 2/3 of the chart plot area
-      val sepColor = Color(0xFF23324D)
       drawLine(
-        sepColor,
+        sepLineColor,
         Offset(chartLeft + chartWidth / 3f, chartTop),
         Offset(chartLeft + chartWidth / 3f, chartBottom),
         strokeWidth = 1.4f,
       )
       drawLine(
-        sepColor,
+        sepLineColor,
         Offset(chartLeft + 2f * chartWidth / 3f, chartTop),
         Offset(chartLeft + 2f * chartWidth / 3f, chartBottom),
         strokeWidth = 1.4f,
@@ -952,7 +970,7 @@ private fun AladinMeteogramCanvas(
             )
             // Bright horizontal cap on every rain column so intensity pops cleanly
             drawLine(
-              color = Color(0xFFE0F2FE),
+              color = if (isLightChart) Color(0xFF0369A1) else Color(0xFFE0F2FE),
               start = Offset(leftX, barTop),
               end = Offset(leftX + barW, barTop),
               strokeWidth = 1.9.dp.toPx(),
@@ -1024,7 +1042,7 @@ private fun AladinMeteogramCanvas(
               cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
             )
             drawRoundRect(
-              color = Color.White,
+              color = if (isLightChart) dashPalette.textSecondary else Color.White,
               topLeft = Offset(leftX, barTop),
               size = Size(barW, barH),
               cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
@@ -1080,10 +1098,10 @@ private fun AladinMeteogramCanvas(
             tPath.cubicTo(midX, prev.y, midX, pt.y, pt.x, pt.y)
           }
         }
-        // Dark contrast casing so thick temperature line stays crisp over bright rain/snow bars
+        // Contrast casing so thick temperature line stays crisp over bars
         drawPath(
           path = tPath,
-          color = Color.Black.copy(alpha = 0.62f),
+          color = if (isLightChart) dashPalette.surface.copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.62f),
           style = Stroke(width = 5.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
         drawPath(
@@ -1104,11 +1122,11 @@ private fun AladinMeteogramCanvas(
       // 5. Full-height Current Time vertical line + non-overlapping current temperature pill
       if (currentTimeSample != null) {
         val nowX = (chartLeft + currentTimeSample.exactIndex * stepX).coerceIn(chartLeft, chartRight)
-        val nowLineColor = Color(0xFFFEF08A)
+        val nowLineColor = if (isLightChart) dashPalette.accentBright else Color(0xFFFEF08A)
 
-        // Contrast dark casing behind vertical line
+        // Contrast casing behind vertical line
         drawLine(
-          color = Color.Black.copy(alpha = 0.68f),
+          color = if (isLightChart) dashPalette.surface.copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.68f),
           start = Offset(nowX, chartTop),
           end = Offset(nowX, chartBottom),
           strokeWidth = 3.2.dp.toPx(),
@@ -1142,7 +1160,7 @@ private fun AladinMeteogramCanvas(
             center = Offset(nowX, curveY),
           )
           drawCircle(
-            color = Color(0xFF060B14),
+            color = if (isLightChart) dashPalette.surface else Color(0xFF060B14),
             radius = 4.6.dp.toPx(),
             center = Offset(nowX, curveY),
           )
@@ -1266,7 +1284,7 @@ private fun AladinMeteogramCanvas(
               ?: PillCandidate(candidateXs.first(), minYBound, 0f, 0f)
 
           drawRoundRect(
-            color = Color(0xFF060D1A).copy(alpha = 0.94f),
+            color = if (isLightChart) dashPalette.surface.copy(alpha = 0.96f) else Color(0xFF060D1A).copy(alpha = 0.94f),
             topLeft = Offset(bestPill.x, bestPill.y),
             size = Size(pillW, pillH),
             cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
@@ -1298,12 +1316,17 @@ private fun AladinMeteogramCanvas(
   }
 }
 
-private fun wmoWeatherIcon(code: Int, weatherPalette: WeatherGraphPalette): Pair<ImageVector, Color> =
+private fun wmoWeatherIcon(
+  code: Int,
+  weatherPalette: WeatherGraphPalette,
+  cloudColor: Color,
+  isLightSurface: Boolean,
+): Pair<ImageVector, Color> =
   when (code) {
-    0, 1 -> Icons.Rounded.WbSunny to weatherPalette.tempWarm
-    2, 3, 45, 48 -> Icons.Rounded.Cloud to DashTextSecondary
-    in 51..67, in 80..82 -> Icons.Rounded.WaterDrop to weatherPalette.rainBar
-    in 71..77, 85, 86 -> Icons.Rounded.AcUnit to weatherPalette.snowBar
-    in 95..99 -> Icons.Rounded.Thunderstorm to weatherPalette.tempHot
-    else -> Icons.Rounded.Cloud to DashTextSecondary
+    0, 1 -> Icons.Rounded.WbSunny to if (isLightSurface) Color(0xFFD97706) else weatherPalette.tempWarm
+    2, 3, 45, 48 -> Icons.Rounded.Cloud to cloudColor
+    in 51..67, in 80..82 -> Icons.Rounded.WaterDrop to if (isLightSurface) Color(0xFF0369A1) else weatherPalette.rainBar
+    in 71..77, 85, 86 -> Icons.Rounded.AcUnit to if (isLightSurface) Color(0xFF0284C7) else weatherPalette.snowBar
+    in 95..99 -> Icons.Rounded.Thunderstorm to if (isLightSurface) Color(0xFFB91C1C) else weatherPalette.tempHot
+    else -> Icons.Rounded.Cloud to cloudColor
   }

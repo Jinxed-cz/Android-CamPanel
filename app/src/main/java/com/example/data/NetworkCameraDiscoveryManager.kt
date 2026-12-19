@@ -11,6 +11,7 @@ import com.example.model.DiscoveredNetworkCamera
 import com.example.model.NvrProtocolPreset
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStreamReader
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -108,7 +109,9 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
       "/axis-cgi/jpg/image.cgi",
     )
 
-  suspend fun discoverAllCameras(): List<DiscoveredNetworkCamera> =
+  suspend fun discoverAllCameras(
+    customSubnetsOrIps: String = "",
+  ): List<DiscoveredNetworkCamera> =
     withContext(Dispatchers.IO) {
       val wifiManager =
         context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -163,8 +166,14 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
               resultsByKey.putIfAbsent(key, cam)
             }
           }
+          val tuyaUdpJob = async {
+            discoverTuyaLscUdpCameras().forEach { cam ->
+              val key = cam.ipAddress.ifBlank { cam.id }
+              resultsByKey.putIfAbsent(key, cam)
+            }
+          }
           val subnetJob = async {
-            scanLocalSubnetCameras(localIp).forEach { cam ->
+            scanAllSubnetsAndCustomTargets(localIp, customSubnetsOrIps).forEach { cam ->
               val key = cam.ipAddress.ifBlank { cam.id }
               val existing = resultsByKey[key]
               if (existing == null) {
@@ -182,7 +191,7 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
               }
             }
           }
-          awaitAll(onvifJob, hikvisionJob, xmeyeJob, dahuaJob, ssdpJob, mdnsJob, subnetJob)
+          awaitAll(onvifJob, hikvisionJob, xmeyeJob, dahuaJob, ssdpJob, mdnsJob, tuyaUdpJob, subnetJob)
         }
       } finally {
         if (multicastLock?.isHeld == true) {
@@ -193,18 +202,20 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
       resultsByKey.values.sortedWith(
         compareBy<DiscoveredNetworkCamera> {
           when (it.discoveryType) {
-            "Tapo" -> 0
-            "ONVIF" -> 1
-            "EseeCloud" -> 2
-            "XMEye" -> 3
-            "Dahua" -> 4
-            "Hikvision" -> 5
-            "RTSP" -> 6
-            "RTSPS" -> 7
-            "RTMP" -> 8
-            "mDNS" -> 9
-            "HTTP/MJPEG" -> 10
-            else -> 11
+            "LSC Cloud" -> 0
+            "Tapo" -> 1
+            "ONVIF" -> 2
+            "EseeCloud" -> 3
+            "LSC" -> 4
+            "XMEye" -> 5
+            "Dahua" -> 6
+            "Hikvision" -> 7
+            "RTSP" -> 8
+            "RTSPS" -> 9
+            "RTMP" -> 10
+            "mDNS" -> 11
+            "HTTP/MJPEG" -> 12
+            else -> 13
           }
         }.thenBy { it.ipAddress }
       )
@@ -233,6 +244,17 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
         val ch = channelIndex.coerceAtLeast(0)
         val ip = camera.ipAddress.trim()
 
+        // 0. Pre-allocated stream URL (e.g., if directly provided on the camera entry)
+        if (camera.discoveryType == "LSC Cloud" || camera.xAddrs.startsWith("tuya_cloud://")) {
+          val existingCloudUrl = camera.resolvedStreamUrl?.takeIf { it.isNotBlank() } ?: camera.candidateStreamUrl
+          if (existingCloudUrl.startsWith("rtsp", ignoreCase = true) ||
+            existingCloudUrl.startsWith("http", ignoreCase = true)
+          ) {
+            return@runCatching existingCloudUrl
+          }
+          error("Kamera nemá přiřazenou RTSP/HLS adresu. Přidejte ji ručně pomocí RTSP nebo go2rtc bridge.")
+        }
+
         // 1. Try ONVIF GetProfiles + GetStreamUri (supports multi-channel NVRs on xAddrs or port 2020/8899/80)
         val candidateXAddrs =
           buildList {
@@ -259,11 +281,11 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
           return@runCatching camera.candidateStreamUrl
         }
 
-        // 3. Probe RTSP paths prioritized by camera/NVR family across candidate RTSP ports (configured, 554, 80)
+        // 3. Probe RTSP paths prioritized by camera/NVR family across candidate RTSP ports
         var sawAuthFailure = false
-        if (ip.isNotBlank()) {
+        if (ip.isNotBlank() && !ip.equals("Cloud", ignoreCase = true)) {
           val portsToTry =
-            listOf(camera.rtspPort, 554, 80, 8554, 7447, 5554)
+            listOf(camera.rtspPort, 554, 80, 8554, 10554, 6554, 1554, 7447, 5554)
               .distinct()
               .filter { isTcpPortOpen(ip, it, 280) }
           val candidatePaths = buildPrioritizedRtspPaths(camera.discoveryType, ch, username, password)
@@ -587,10 +609,18 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
     val lscTuyaPaths =
       listOf(
         "/h264_stream",
+        "/live/ch0",
+        "/live/ch00_0",
+        "/live/ch00_1",
         "/stream0",
         "/stream1",
-        "/live/ch0",
+        "/stream2",
+        "/mpeg4",
         "/ch0_0.264",
+        "/main",
+        "/sub",
+        "/onvif1",
+        "/Streaming/Channels/101",
       )
 
     return when (discoveryType) {
@@ -1015,41 +1045,141 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
     return found.values.toList()
   }
 
-  // --- 4. Fast /24 Local Subnet Port & Protocol Sweep ---
+  // --- 4. Multi-Subnet, ARP & Atypical IP Camera/NVR Sweep ---
 
-  private suspend fun scanLocalSubnetCameras(localIp: String?): List<DiscoveredNetworkCamera> =
+  private suspend fun scanAllSubnetsAndCustomTargets(
+    localIp: String?,
+    customSubnetsOrIps: String,
+  ): List<DiscoveredNetworkCamera> =
     coroutineScope {
-      val resolvedIp = localIp ?: findLocalLanIpv4() ?: return@coroutineScope emptyList()
-      val parts = resolvedIp.split(".")
-      if (parts.size != 4) return@coroutineScope emptyList()
-      val prefix = "${parts[0]}.${parts[1]}.${parts[2]}"
-      val selfLastOctet = parts[3].toIntOrNull() ?: -1
+      val targets = LinkedHashSet<String>()
+      targets += parseCustomIpOrSubnetTargets(customSubnetsOrIps)
+      targets += readArpNeighborIpv4s()
+      targets += collectLocalInterfaceSubnetIps()
 
-      val semaphore = Semaphore(42)
+      if (targets.isEmpty() && localIp != null) {
+        val parts = localIp.split(".")
+        if (parts.size == 4) {
+          val prefix = "${parts[0]}.${parts[1]}.${parts[2]}"
+          for (host in 1..254) {
+            targets += "$prefix.$host"
+          }
+        }
+      }
+      if (targets.isEmpty()) return@coroutineScope emptyList()
+      targets.remove(localIp)
+
+      val semaphore = Semaphore(48)
       val jobs =
-        (1..254)
-          .filter { it != selfLastOctet }
-          .map { lastOctet ->
-            val ip = "$prefix.$lastOctet"
-            async(Dispatchers.IO) {
-              semaphore.withPermit {
-                probeHostForCameraServices(ip)
-              }
+        targets.map { ip ->
+          async(Dispatchers.IO) {
+            semaphore.withPermit {
+              probeHostForCameraServices(ip)
             }
           }
+        }
 
       jobs.awaitAll().filterNotNull()
     }
 
+  private fun discoverTuyaLscUdpCameras(timeoutMs: Long = 2600L): List<DiscoveredNetworkCamera> {
+    val found = ConcurrentHashMap<String, DiscoveredNetworkCamera>()
+    val deadline = System.currentTimeMillis() + timeoutMs
+    for (port in listOf(6667, 6666)) {
+      var socket: DatagramSocket? = null
+      try {
+        socket =
+          DatagramSocket(null).apply {
+            reuseAddress = true
+            broadcast = true
+            bind(InetSocketAddress(port))
+            soTimeout = 400
+          }
+        val buf = ByteArray(4096)
+        while (System.currentTimeMillis() < deadline) {
+          val pkt = DatagramPacket(buf, buf.size)
+          try {
+            socket.receive(pkt)
+            val bytes = pkt.data.copyOfRange(pkt.offset, pkt.offset + pkt.length)
+            val json = decryptTuyaUdpDiscoveryJson(bytes) ?: continue
+            val gwId = json.optString("gwId").trim()
+            val ip = json.optString("ip").ifBlank { pkt.address?.hostAddress.orEmpty() }
+            if (ip.isBlank()) continue
+            val productKey = json.optString("productKey")
+            val openRtsp =
+              listOf(554, 8554, 10554, 6554, 1554, 80, 8080, 8888, 8899)
+                .firstOrNull { isTcpPortOpen(ip, it, 200) }
+            val hasMediaPort = openRtsp != null
+            if (hasMediaPort || productKey.contains("cam", true) || productKey.contains("lsc", true)) {
+              val effPort = if (openRtsp in listOf(554, 8554, 10554, 6554, 1554)) openRtsp!! else 554
+              found[ip] =
+                DiscoveredNetworkCamera(
+                  id = "lsc_udp_${gwId.ifBlank { ip }}",
+                  name = "LSC / Tuya Kamera ($ip)",
+                  ipAddress = ip,
+                  discoveryType = "LSC",
+                  xAddrs = if (openRtsp == 8899) "http://$ip:8899/onvif/device_service" else "",
+                  rtspPort = effPort,
+                  candidateStreamUrl = "rtsp://$ip:$effPort/h264_stream",
+                  hardwareInfo = buildList {
+                    add("Tuya UDP:$port")
+                    if (openRtsp != null) add("Port :$openRtsp")
+                    if (productKey.isNotBlank()) add(productKey.take(12))
+                  }.joinToString(" · "),
+                )
+            }
+          } catch (_: SocketTimeoutException) {
+            break
+          }
+        }
+      } catch (_: Throwable) {
+        // Port might be occupied by another listener; continue
+      } finally {
+        runCatching { socket?.close() }
+      }
+    }
+    return found.values.toList()
+  }
+
+  private fun decryptTuyaUdpDiscoveryJson(rawBytes: ByteArray): org.json.JSONObject? =
+    runCatching {
+      val asText = rawBytes.toString(Charsets.UTF_8)
+      val braceIdx = asText.indexOf('{')
+      val lastBraceIdx = asText.lastIndexOf('}')
+      if (braceIdx >= 0 && lastBraceIdx > braceIdx) {
+        return@runCatching org.json.JSONObject(asText.substring(braceIdx, lastBraceIdx + 1))
+      }
+      if (rawBytes.size < 28) return@runCatching null
+      val prefix =
+        ((rawBytes[0].toInt() and 0xFF) shl 24) or
+          ((rawBytes[1].toInt() and 0xFF) shl 16) or
+          ((rawBytes[2].toInt() and 0xFF) shl 8) or
+          (rawBytes[3].toInt() and 0xFF)
+      if (prefix != 0x000055AA) return@runCatching null
+      val payloadEnd = rawBytes.size - 8
+      if (payloadEnd <= 20) return@runCatching null
+      val encrypted = rawBytes.copyOfRange(20, payloadEnd)
+      val keyBytes = java.security.MessageDigest.getInstance("MD5").digest("yGAdlopoPVldABfn".toByteArray(Charsets.UTF_8))
+      val cipher = javax.crypto.Cipher.getInstance("AES/ECB/PKCS5Padding")
+      cipher.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(keyBytes, "AES"))
+      val plain = cipher.doFinal(encrypted).toString(Charsets.UTF_8).trim()
+      val i = plain.indexOf('{')
+      val j = plain.lastIndexOf('}')
+      if (i >= 0 && j > i) org.json.JSONObject(plain.substring(i, j + 1)) else null
+    }.getOrNull()
+
   private fun probeHostForCameraServices(ip: String): DiscoveredNetworkCamera? {
     // Check proprietary & standard camera/NVR ports:
-    // Tapo ONVIF 2020, RTSP 554/8554, XMEye 34567, Dahua 37777, EseeCloud 10000, ONVIF 8899,
+    // Tapo ONVIF 2020, RTSP 554/8554/10554/6554/1554/7447, XMEye 34567, Dahua 37777, EseeCloud 10000, ONVIF 8899,
     // Hikvision 8000, RTMP 1935, UniFi RTSPS 7441
     val hasTapoOnvif = isTcpPortOpen(ip, 2020, timeoutMs = 170)
     val rtspPort =
       when {
         isTcpPortOpen(ip, 554, timeoutMs = 210) -> 554
         isTcpPortOpen(ip, 8554, timeoutMs = 210) -> 8554
+        isTcpPortOpen(ip, 10554, timeoutMs = 170) -> 10554
+        isTcpPortOpen(ip, 6554, timeoutMs = 170) -> 6554
+        isTcpPortOpen(ip, 1554, timeoutMs = 170) -> 1554
         isTcpPortOpen(ip, 7447, timeoutMs = 170) -> 7447
         else -> null
       }
@@ -1255,8 +1385,8 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
       )
     }
 
-    // Check common HTTP/MJPEG webcam ports (81 for ESP32-CAM, 8080, 80) + RTSP-over-80 on EseeCloud
-    for (httpPort in listOf(81, 8080, 80)) {
+    // Check common HTTP/MJPEG webcam ports (81 for ESP32-CAM, 8080, 80, 8888) + RTSP-over-80 on EseeCloud
+    for (httpPort in listOf(81, 8080, 80, 8888)) {
       if (!isTcpPortOpen(ip, httpPort, timeoutMs = 180)) continue
       if (httpPort == 80 && probeRtspServerBanner(ip, 80) != null) {
         return DiscoveredNetworkCamera(
@@ -1467,17 +1597,17 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
           "DESCRIBE $rtspUrl RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: CamPanel\r\n\r\n"
         out.write(firstReq.toByteArray(Charsets.US_ASCII))
         val firstResp = readRtspHeaders(reader)
-        if (firstResp.statusCode == 200 || firstResp.statusCode != 401 || username.isBlank()) {
+        if (firstResp.statusCode == 200 || firstResp.statusCode != 401) {
           return@use firstResp.statusCode
         }
 
-        // Handle Basic or Digest RTSP authentication
+        val effectiveUser = username.ifBlank { "admin" }
         val authHeader =
-          buildRtspAuthorization(
+          buildRtspAuthorizationHeader(
             wwwAuth = firstResp.wwwAuthenticate,
             method = "DESCRIBE",
             uri = rtspUrl,
-            username = username,
+            username = effectiveUser,
             password = password,
           ) ?: return@use 401
 
@@ -1510,32 +1640,204 @@ class NetworkCameraDiscoveryManager(private val context: Context) {
     return RtspHeaderResult(code, wwwAuth)
   }
 
-  private fun buildRtspAuthorization(
-    wwwAuth: String,
-    method: String,
-    uri: String,
-    username: String,
-    password: String,
-  ): String? {
-    if (wwwAuth.startsWith("Basic", ignoreCase = true)) {
-      val token = Base64.encodeToString("$username:$password".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-      return "Basic $token"
-    }
-    if (wwwAuth.startsWith("Digest", ignoreCase = true)) {
-      val realm = Regex("realm=\"([^\"]*)\"").find(wwwAuth)?.groupValues?.getOrNull(1).orEmpty()
-      val nonce = Regex("nonce=\"([^\"]*)\"").find(wwwAuth)?.groupValues?.getOrNull(1).orEmpty()
-      if (nonce.isBlank()) return null
-      val ha1 = md5Hex("$username:$realm:$password")
-      val ha2 = md5Hex("$method:$uri")
-      val response = md5Hex("$ha1:$nonce:$ha2")
-      return "Digest username=\"$username\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", response=\"$response\""
-    }
-    return null
-  }
+  companion object {
+    fun buildRtspAuthorizationHeader(
+      wwwAuth: String,
+      method: String,
+      uri: String,
+      username: String,
+      password: String,
+      cnonceOverride: String? = null,
+    ): String? {
+      if (wwwAuth.startsWith("Basic", ignoreCase = true)) {
+        val token = Base64.encodeToString("$username:$password".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        return "Basic $token"
+      }
+      if (wwwAuth.startsWith("Digest", ignoreCase = true)) {
+        val realm = Regex("realm=\"([^\"]*)\"").find(wwwAuth)?.groupValues?.getOrNull(1).orEmpty()
+        val nonce = Regex("nonce=\"([^\"]*)\"").find(wwwAuth)?.groupValues?.getOrNull(1).orEmpty()
+        val qopRaw =
+          Regex("qop=\"?([^\",\\s]+)\"?").find(wwwAuth)?.groupValues?.getOrNull(1).orEmpty()
+        val opaque = Regex("opaque=\"([^\"]*)\"").find(wwwAuth)?.groupValues?.getOrNull(1)
+        if (nonce.isBlank()) return null
 
-  private fun md5Hex(input: String): String {
-    val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
-    return bytes.joinToString("") { "%02x".format(it) }
+        val ha1 = md5Hex("$username:$realm:$password")
+        val ha2 = md5Hex("$method:$uri")
+        val useQopAuth = qopRaw.split(',').any { it.trim().equals("auth", ignoreCase = true) }
+
+        return if (useQopAuth) {
+          val nc = "00000001"
+          val cnonce = cnonceOverride ?: "%08x".format(SecureRandom().nextInt())
+          val response = md5Hex("$ha1:$nonce:$nc:$cnonce:auth:$ha2")
+          buildString {
+            append("Digest username=\"$username\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", ")
+            append("qop=auth, nc=$nc, cnonce=\"$cnonce\", response=\"$response\"")
+            if (!opaque.isNullOrBlank()) append(", opaque=\"$opaque\"")
+          }
+        } else {
+          val response = md5Hex("$ha1:$nonce:$ha2")
+          buildString {
+            append("Digest username=\"$username\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", response=\"$response\"")
+            if (!opaque.isNullOrBlank()) append(", opaque=\"$opaque\"")
+          }
+        }
+      }
+      return null
+    }
+
+    private fun md5Hex(input: String): String {
+      val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
+      return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private val IPV4_EXACT_REGEX =
+      Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val IPV4_CIDR_REGEX =
+      Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})/(\\d{1,2})$")
+    private val IPV4_PREFIX_REGEX =
+      Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.?$")
+    private val IPV4_RANGE_REGEX =
+      Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})-(\\d{1,3})$")
+
+    fun parseCustomIpOrSubnetTargets(rawInput: String): List<String> {
+      if (rawInput.isBlank()) return emptyList()
+      val result = LinkedHashSet<String>()
+      val tokens =
+        rawInput
+          .split(',', ';', '\n', ' ', '\t')
+          .map { it.trim() }
+          .filter { it.isNotBlank() }
+
+      for (token in tokens) {
+        IPV4_RANGE_REGEX.matchEntire(token)?.let { m ->
+          val o1 = m.groupValues[1].toIntOrNull() ?: return@let
+          val o2 = m.groupValues[2].toIntOrNull() ?: return@let
+          val o3 = m.groupValues[3].toIntOrNull() ?: return@let
+          val start = m.groupValues[4].toIntOrNull() ?: return@let
+          val end = m.groupValues[5].toIntOrNull() ?: return@let
+          if (o1 in 0..255 && o2 in 0..255 && o3 in 0..255) {
+            val lo = minOf(start, end).coerceIn(1, 254)
+            val hi = maxOf(start, end).coerceIn(1, 254)
+            for (host in lo..hi) {
+              result += "$o1.$o2.$o3.$host"
+            }
+          }
+          continue
+        }
+
+        IPV4_CIDR_REGEX.matchEntire(token)?.let { m ->
+          val o1 = m.groupValues[1].toIntOrNull() ?: return@let
+          val o2 = m.groupValues[2].toIntOrNull() ?: return@let
+          val o3 = m.groupValues[3].toIntOrNull() ?: return@let
+          val o4 = m.groupValues[4].toIntOrNull() ?: return@let
+          val prefixLen = m.groupValues[5].toIntOrNull() ?: return@let
+          if (o1 in 0..255 && o2 in 0..255 && o3 in 0..255 && o4 in 0..255 && prefixLen in 20..32) {
+            result += expandCidr(o1, o2, o3, o4, prefixLen, maxHosts = 512)
+          }
+          continue
+        }
+
+        IPV4_EXACT_REGEX.matchEntire(token)?.let { m ->
+          val o1 = m.groupValues[1].toIntOrNull() ?: return@let
+          val o2 = m.groupValues[2].toIntOrNull() ?: return@let
+          val o3 = m.groupValues[3].toIntOrNull() ?: return@let
+          val o4 = m.groupValues[4].toIntOrNull() ?: return@let
+          if (o1 in 0..255 && o2 in 0..255 && o3 in 0..255 && o4 in 0..255) {
+            result += "$o1.$o2.$o3.$o4"
+          }
+          continue
+        }
+
+        IPV4_PREFIX_REGEX.matchEntire(token)?.let { m ->
+          val o1 = m.groupValues[1].toIntOrNull() ?: return@let
+          val o2 = m.groupValues[2].toIntOrNull() ?: return@let
+          val o3 = m.groupValues[3].toIntOrNull() ?: return@let
+          if (o1 in 0..255 && o2 in 0..255 && o3 in 0..255) {
+            for (host in 1..254) {
+              result += "$o1.$o2.$o3.$host"
+            }
+          }
+        }
+      }
+      return result.toList()
+    }
+
+    internal fun expandCidr(
+      o1: Int,
+      o2: Int,
+      o3: Int,
+      o4: Int,
+      prefixLen: Int,
+      maxHosts: Int = 512,
+    ): List<String> {
+      val clampedPrefix = prefixLen.coerceIn(20, 32)
+      val ipInt = (o1 shl 24) or (o2 shl 16) or (o3 shl 8) or o4
+      if (clampedPrefix == 32) return listOf("$o1.$o2.$o3.$o4")
+      val hostBits = 32 - clampedPrefix
+      val mask = (-1 shl hostBits)
+      val network = ipInt and mask
+      val broadcast = network or mask.inv()
+      val totalUsable = (broadcast - network - 1).coerceAtLeast(1)
+      val ips = ArrayList<String>(minOf(totalUsable, maxHosts))
+      val firstHost = if (totalUsable <= maxHosts) network + 1 else maxOf(network + 1, ipInt - maxHosts / 2)
+      val lastHost = minOf(broadcast - 1, firstHost + maxHosts - 1)
+      for (cur in firstHost..lastHost) {
+        val a = (cur ushr 24) and 0xFF
+        val b = (cur ushr 16) and 0xFF
+        val c = (cur ushr 8) and 0xFF
+        val d = cur and 0xFF
+        if (d in 1..254) {
+          ips += "$a.$b.$c.$d"
+        }
+      }
+      return ips
+    }
+
+    fun readArpNeighborIpv4s(): List<String> {
+      return runCatching {
+        val arpFile = File("/proc/net/arp")
+        if (!arpFile.exists() || !arpFile.canRead()) return@runCatching emptyList()
+        arpFile
+          .readLines()
+          .drop(1)
+          .mapNotNull { line ->
+            val cols = line.trim().split(Regex("\\s+"))
+            val ip = cols.firstOrNull().orEmpty()
+            val flags = cols.getOrNull(2).orEmpty()
+            if (IPV4_EXACT_REGEX.matches(ip) && flags != "0x0" && ip != "0.0.0.0") ip else null
+          }
+          .distinct()
+      }.getOrDefault(emptyList())
+    }
+
+    fun collectLocalInterfaceSubnetIps(): List<String> {
+      return runCatching {
+        val collected = LinkedHashSet<String>()
+        val seenSubnets = HashSet<String>()
+        val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching emptyList()
+        while (ifaces.hasMoreElements()) {
+          val iface = ifaces.nextElement()
+          if (!iface.isUp || iface.isLoopback) continue
+          val ifaceName = iface.name.orEmpty().lowercase()
+          if (ifaceName.startsWith("rmnet") || ifaceName.startsWith("ccmni") || ifaceName.startsWith("pdp")) {
+            continue
+          }
+          for (ifAddr in iface.interfaceAddresses) {
+            val addr = ifAddr.address
+            if (addr !is Inet4Address || addr.isLoopbackAddress) continue
+            val host = addr.hostAddress ?: continue
+            val parts = host.split('.').mapNotNull { it.toIntOrNull() }
+            if (parts.size != 4) continue
+            val prefixLen = ifAddr.networkPrefixLength.toInt().coerceIn(22, 24)
+            val key = "${parts[0]}.${parts[1]}.${parts[2]}/$prefixLen"
+            if (seenSubnets.add(key)) {
+              collected += expandCidr(parts[0], parts[1], parts[2], parts[3], prefixLen, maxHosts = 512)
+            }
+          }
+        }
+        collected.toList()
+      }.getOrDefault(emptyList())
+    }
   }
 
   private fun findLocalLanIpv4(): String? {

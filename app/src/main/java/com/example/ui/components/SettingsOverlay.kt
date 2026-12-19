@@ -1,10 +1,13 @@
 package com.example.ui.components
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,11 +51,14 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Radio
@@ -87,6 +93,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -111,6 +118,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.DeviceLocationResolver
 import com.example.data.Go2RtcBridgeSourceType
 import com.example.data.Go2RtcClient
 import com.example.data.TuyaAuthMode
@@ -142,21 +150,10 @@ import com.example.model.RtspPathPreset
 import com.example.model.WeatherLocation
 import com.example.model.WeatherMetricToggle
 import com.example.model.WeatherProvider
-import com.example.ui.theme.DashSurface
-import com.example.ui.theme.DashSurfaceBorder
-import com.example.ui.theme.DashSurfaceElevated
-import com.example.ui.theme.DashTextMuted
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
 import com.example.ui.theme.LocalWeatherGraphPalette
-import com.example.ui.theme.MenuBlue
-import com.example.ui.theme.MenuBlueBright
-import com.example.ui.theme.OfflineRed
-import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 import kotlin.math.roundToInt
 
@@ -179,12 +176,19 @@ fun SettingsOverlay(
   onSelectWeatherProvider: (WeatherProvider) -> Unit = {},
   inactivityRemainingSec: Int,
   inactivityTotalSec: Int,
+  isTimerPaused: Boolean = false,
+  onSetTimerPause: (String, Boolean) -> Unit = { _, _ -> },
   weatherLocation: WeatherLocation,
   weatherToggles: WeatherMetricToggle,
   savedWeatherLocations: List<WeatherLocation> = emptyList(),
   locationSearchResults: List<WeatherLocation>,
   isSearchingLocations: Boolean,
   locationSearchError: String?,
+  useDeviceWeatherLocation: Boolean = false,
+  isResolvingDeviceLocation: Boolean = false,
+  deviceLocationError: String? = null,
+  onToggleUseDeviceWeatherLocation: (Boolean) -> Unit = {},
+  onDetectDeviceLocation: () -> Unit = {},
   cameras: List<CameraSlot>,
   cameraDisplayCount: Int = 4,
   onSelectCameraDisplayCount: (Int) -> Unit = {},
@@ -201,7 +205,7 @@ fun SettingsOverlay(
   onSaveWeatherLocation: (WeatherLocation) -> Unit = {},
   onRemoveSavedWeatherLocation: (WeatherLocation) -> Unit = {},
   onUpdateWeatherToggles: ((WeatherMetricToggle) -> WeatherMetricToggle) -> Unit,
-  onScanOnvif: () -> Unit,
+  onScanOnvif: (String) -> Unit,
   onAssignDiscoveredCamera: (DiscoveredNetworkCamera, Int, String, String, Int) -> Unit,
   onAssignAllFourNvrChannels: (DiscoveredNetworkCamera, String, String, Int) -> Unit,
   onConnectManualNvr: (String, NvrProtocolPreset, Int, String, String, List<Int>, (Boolean, String) -> Unit) -> Unit,
@@ -254,6 +258,7 @@ fun SettingsOverlay(
   onPreviewIntercomRingtone: (IntercomRingtonePreset, Int) -> Unit = { _, _ -> },
   onUpdateIntercomRingtoneVolume: (Int) -> Unit = {},
   onToggleIntercomAutoAnswer: (Boolean) -> Unit = {},
+  customLanSubnets: String = "",
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onClose)
@@ -278,7 +283,9 @@ fun SettingsOverlay(
       }
     }
 
-  var selectedTab by remember { mutableStateOf(SettingsTab.APPEARANCE) }
+  var selectedTab by remember {
+    mutableStateOf(SettingsTab.APPEARANCE)
+  }
   LaunchedEffect(visibleTabs) {
     if (selectedTab !in visibleTabs) {
       selectedTab = SettingsTab.APPEARANCE
@@ -308,8 +315,10 @@ fun SettingsOverlay(
         }
         .testTag("settings_overlay")
   ) {
-    val isNarrowWidth = maxWidth < 620.dp
-    val isCompactScreen = isNarrowWidth || maxHeight < 400.dp
+    val isTinyWidth = maxWidth < 430.dp
+    val isNarrowWidth = maxWidth < 900.dp
+    val isCompactTabs = maxWidth < 760.dp
+    val isCompactScreen = maxWidth < 620.dp || maxHeight < 400.dp
     val outerPad = if (isCompactScreen) 5.dp else 12.dp
     val innerPad = if (isCompactScreen) 7.dp else 10.dp
 
@@ -323,7 +332,7 @@ fun SettingsOverlay(
           .padding(innerPad)
     ) {
       @Composable
-      fun RenderTabButton(tab: SettingsTab, compact: Boolean) {
+      fun RenderTabButton(tab: SettingsTab, compact: Boolean, extraCompact: Boolean) {
         val (icon, label, tag) =
           when (tab) {
             SettingsTab.APPEARANCE ->
@@ -347,6 +356,7 @@ fun SettingsOverlay(
           label = label,
           testTag = tag,
           compact = compact,
+          extraCompact = extraCompact,
           onClick = {
             selectedTab = tab
             if (tab != SettingsTab.DISPLAY) {
@@ -358,15 +368,15 @@ fun SettingsOverlay(
       }
 
       @Composable
-      fun RenderTabsContainer(containerModifier: Modifier, compactFlow: Boolean) {
-        if (compactFlow) {
+      fun RenderTabsContainer(containerModifier: Modifier, wrapRows: Boolean) {
+        if (wrapRows) {
           FlowRow(
             modifier = containerModifier,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isTinyWidth) 4.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isTinyWidth) 4.dp else 6.dp),
           ) {
             visibleTabs.forEach { tab ->
-              RenderTabButton(tab = tab, compact = true)
+              RenderTabButton(tab = tab, compact = isCompactTabs, extraCompact = isTinyWidth)
             }
           }
         } else {
@@ -376,20 +386,21 @@ fun SettingsOverlay(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             visibleTabs.forEach { tab ->
-              RenderTabButton(tab = tab, compact = false)
+              RenderTabButton(tab = tab, compact = false, extraCompact = false)
             }
           }
         }
       }
 
       @Composable
-      fun RenderHeaderControls() {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+      fun RenderHeaderControls(compactControls: Boolean) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(if (compactControls) 4.dp else 6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           LanguageSwitcherPill(
             selectedLanguage = lang,
+            compact = compactControls,
             onSelectLanguage = { targetLang ->
               onUserActivity()
               onSelectLanguage(targetLang)
@@ -398,30 +409,34 @@ fun SettingsOverlay(
 
           Column(
             modifier =
-              Modifier.width(54.dp)
+              Modifier.width(if (compactControls) 56.dp else 64.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(palette.surfaceElevated)
-                .border(1.dp, palette.surfaceBorder, RoundedCornerShape(8.dp))
-                .padding(horizontal = 5.dp, vertical = 4.dp)
+                .border(
+                  1.dp,
+                  if (isTimerPaused) palette.statusWarning else palette.surfaceBorder,
+                  RoundedCornerShape(8.dp),
+                )
+                .padding(horizontal = 4.dp, vertical = 4.dp)
                 .testTag("settings_inactivity_pill"),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             Row(
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(3.dp),
+              horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
               Icon(
-                imageVector = Icons.Rounded.Timer,
+                imageVector = if (isTimerPaused) Icons.Rounded.Pause else Icons.Rounded.Timer,
                 contentDescription = tr(lang, "Automatický návrat", "Auto return"),
-                tint = palette.accentBright,
+                tint = if (isTimerPaused) palette.statusWarning else palette.accentBright,
                 modifier = Modifier.size(12.dp),
               )
               Text(
-                text = "${inactivityRemainingSec}s",
+                text = if (isTimerPaused) tr(lang, "Pauza", "Pause") else "${inactivityRemainingSec}s",
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = DashTextPrimary,
+                color = if (isTimerPaused) palette.statusWarning else palette.textPrimary,
                 maxLines = 1,
                 softWrap = false,
               )
@@ -433,15 +448,19 @@ fun SettingsOverlay(
                 (inactivityRemainingSec.toFloat() / denom).coerceIn(0f, 1f)
               },
               modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)),
-              color = palette.accentBright,
+              color = if (isTimerPaused) palette.statusWarning else palette.accentBright,
               trackColor = palette.surfaceBorder,
             )
           }
 
           Button(
             onClick = onClose,
-            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-            contentPadding = PaddingValues(horizontal = 12.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = palette.accent,
+                contentColor = palette.onAccent,
+              ),
+            contentPadding = PaddingValues(horizontal = if (compactControls) 9.dp else 12.dp),
             modifier = Modifier.height(48.dp).testTag("settings_close_button"),
           ) {
             Icon(
@@ -462,32 +481,33 @@ fun SettingsOverlay(
             .clip(RoundedCornerShape(12.dp))
             .background(palette.background.copy(alpha = 0.78f))
             .border(1.dp, palette.surfaceBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = if (isTinyWidth) 6.dp else 8.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         if (isNarrowWidth) {
-          Row(
+          FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             Text(
               text = tr(lang, "Nastavení", "Settings"),
-              style = MaterialTheme.typography.titleMedium,
-              color = DashTextPrimary,
+              style = if (isTinyWidth) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+              color = palette.textPrimary,
               fontWeight = FontWeight.Bold,
+              modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp),
             )
-            RenderHeaderControls()
+            RenderHeaderControls(compactControls = isTinyWidth)
           }
-          RenderTabsContainer(Modifier.fillMaxWidth(), compactFlow = true)
+          RenderTabsContainer(Modifier.fillMaxWidth(), wrapRows = true)
         } else {
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            RenderTabsContainer(Modifier.weight(1f).padding(end = 6.dp), compactFlow = false)
-            RenderHeaderControls()
+            RenderTabsContainer(Modifier.weight(1f).padding(end = 8.dp), wrapRows = false)
+            RenderHeaderControls(compactControls = false)
           }
         }
       }
@@ -507,6 +527,7 @@ fun SettingsOverlay(
             weatherLocationName = weatherLocation.name,
             onSelectCameraDisplayCount = onSelectCameraDisplayCount,
             onUserActivity = onUserActivity,
+            onPauseInactivityTimer = onSetTimerPause,
             onUpdateSettings = onUpdateAppearanceSettings,
             modifier = Modifier.fillMaxSize(),
           )
@@ -521,6 +542,11 @@ fun SettingsOverlay(
             searchResults = locationSearchResults,
             isSearching = isSearchingLocations,
             searchError = locationSearchError,
+            useDeviceLocation = useDeviceWeatherLocation,
+            isResolvingDeviceLocation = isResolvingDeviceLocation,
+            deviceLocationError = deviceLocationError,
+            onToggleUseDeviceLocation = onToggleUseDeviceWeatherLocation,
+            onDetectDeviceLocation = onDetectDeviceLocation,
             onUserActivity = onUserActivity,
             onSearch = onSearchLocations,
             onSelectLocation = onSelectLocation,
@@ -548,7 +574,7 @@ fun SettingsOverlay(
               onUserActivity()
               showDiscoveryDialog = true
               if (discoveredCameras.isEmpty() && !isScanningOnvif) {
-                onScanOnvif()
+                onScanOnvif(customLanSubnets)
               }
             },
             onOpenGo2RtcDialog = {
@@ -604,6 +630,7 @@ fun SettingsOverlay(
             onPreviewRingtone = onPreviewIntercomRingtone,
             onUpdateRingtoneVolume = onUpdateIntercomRingtoneVolume,
             onToggleAutoAnswer = onToggleIntercomAutoAnswer,
+            onPauseInactivityTimer = onSetTimerPause,
             modifier = Modifier.fillMaxSize(),
           )
         }
@@ -633,10 +660,12 @@ fun SettingsOverlay(
         statusMessage = onvifStatusMessage,
         initialUsername = cameras.firstOrNull { it.username.isNotBlank() }?.username ?: "admin",
         initialPassword = cameras.firstOrNull { it.password.isNotBlank() }?.password ?: "",
+        initialCustomSubnets = customLanSubnets,
         onUserActivity = onUserActivity,
         onScanOnvif = onScanOnvif,
         onAssignDiscovered = onAssignDiscoveredCamera,
         onAssignAllFourNvr = onAssignAllFourNvrChannels,
+        onPauseInactivityTimer = onSetTimerPause,
         onDismiss = {
           onUserActivity()
           showDiscoveryDialog = false
@@ -648,6 +677,7 @@ fun SettingsOverlay(
       CameraEditDialog(
         slot = slot,
         onUserActivity = onUserActivity,
+        onPauseInactivityTimer = onSetTimerPause,
         onDismiss = {
           onUserActivity()
           editingSlot = null
@@ -667,6 +697,7 @@ fun SettingsOverlay(
       Go2RtcBridgeDialog(
         initialNvrIp = suggestedIp,
         onUserActivity = onUserActivity,
+        onPauseInactivityTimer = onSetTimerPause,
         onDismiss = {
           onUserActivity()
           showGo2RtcDialog = false
@@ -690,6 +721,7 @@ fun SettingsOverlay(
         onRefreshRecordings = onRefreshRecordings,
         onDeleteSegment = onDeleteRecordedSegment,
         onClearCameraRecordings = onClearCameraRecordings,
+        onPauseInactivityTimer = onSetTimerPause,
         onDismiss = {
           onUserActivity()
           showRecordingArchiveDialog = false
@@ -702,6 +734,7 @@ fun SettingsOverlay(
 @Composable
 private fun LanguageSwitcherPill(
   selectedLanguage: AppLanguage,
+  compact: Boolean = false,
   onSelectLanguage: (AppLanguage) -> Unit,
 ) {
   val palette = LocalDashPalette.current
@@ -723,7 +756,7 @@ private fun LanguageSwitcherPill(
             .clip(RoundedCornerShape(7.dp))
             .background(if (isSelected) palette.accent else Color.Transparent)
             .clickable { onSelectLanguage(option) }
-            .padding(horizontal = 9.dp)
+            .padding(horizontal = if (compact) 7.dp else 9.dp)
             .testTag("lang_switch_${option.id}"),
         contentAlignment = Alignment.Center,
       ) {
@@ -731,7 +764,7 @@ private fun LanguageSwitcherPill(
           text = option.shortLabel,
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Bold,
-          color = if (isSelected) Color.White else DashTextSecondary,
+          color = if (isSelected) palette.onAccent else palette.textSecondary,
           maxLines = 1,
           softWrap = false,
         )
@@ -747,6 +780,7 @@ private fun TabSelectorButton(
   label: String,
   testTag: String,
   compact: Boolean = false,
+  extraCompact: Boolean = false,
   onClick: () -> Unit,
 ) {
   val palette = LocalDashPalette.current
@@ -754,29 +788,47 @@ private fun TabSelectorButton(
   val border = if (selected) palette.accentBright else palette.surfaceBorder
   Row(
     modifier =
-      Modifier.height(48.dp)
-        .clip(RoundedCornerShape(if (compact) 9.dp else 10.dp))
+      Modifier.heightIn(min = 48.dp)
+        .clip(RoundedCornerShape(if (compact || extraCompact) 9.dp else 10.dp))
         .background(bg)
-        .border(if (selected) 1.5.dp else 1.dp, border, RoundedCornerShape(if (compact) 9.dp else 10.dp))
+        .border(
+          if (selected) 1.5.dp else 1.dp,
+          border,
+          RoundedCornerShape(if (compact || extraCompact) 9.dp else 10.dp),
+        )
         .clickable(onClick = onClick)
-        .padding(horizontal = if (compact) 8.dp else 10.dp)
+        .padding(
+          horizontal =
+            when {
+              extraCompact -> 7.dp
+              compact -> 8.dp
+              else -> 10.dp
+            },
+          vertical = 6.dp,
+        )
         .testTag(testTag),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp),
+    horizontalArrangement = Arrangement.spacedBy(if (extraCompact) 4.dp else 5.dp),
   ) {
     Icon(
       imageVector = icon,
       contentDescription = null,
-      tint = Color.White,
-      modifier = Modifier.size(if (compact) 15.dp else 17.dp),
+      tint = if (selected) palette.onAccent else palette.textPrimary,
+      modifier = Modifier.size(if (extraCompact) 14.dp else if (compact) 15.dp else 17.dp),
     )
     Text(
       text = label,
-      style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+      style =
+        when {
+          extraCompact -> MaterialTheme.typography.labelSmall
+          compact -> MaterialTheme.typography.labelMedium
+          else -> MaterialTheme.typography.labelLarge
+        },
       fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-      color = if (selected) Color.White else DashTextPrimary,
+      color = if (selected) palette.onAccent else palette.textPrimary,
       maxLines = 1,
       softWrap = false,
+      overflow = TextOverflow.Ellipsis,
     )
   }
 }
@@ -791,6 +843,11 @@ private fun AladinSettingsTab(
   searchResults: List<WeatherLocation>,
   isSearching: Boolean,
   searchError: String?,
+  useDeviceLocation: Boolean,
+  isResolvingDeviceLocation: Boolean,
+  deviceLocationError: String?,
+  onToggleUseDeviceLocation: (Boolean) -> Unit,
+  onDetectDeviceLocation: () -> Unit,
   onUserActivity: () -> Unit,
   onSearch: (String) -> Unit,
   onSelectLocation: (WeatherLocation) -> Unit,
@@ -802,9 +859,25 @@ private fun AladinSettingsTab(
   val lang = LocalAppLanguage.current
   val palette = LocalDashPalette.current
   val weatherPalette = LocalWeatherGraphPalette.current
+  val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   var searchQuery by remember { mutableStateOf("") }
+  var pendingLocationPermissionAction by remember { mutableStateOf<String?>(null) }
+
+  val locationPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      onUserActivity()
+      val action = pendingLocationPermissionAction
+      pendingLocationPermissionAction = null
+      if (granted) {
+        if (action == "toggle") {
+          onToggleUseDeviceLocation(true)
+        } else {
+          onDetectDeviceLocation()
+        }
+      }
+    }
 
   fun submitSearch() {
     onUserActivity()
@@ -845,7 +918,7 @@ private fun AladinSettingsTab(
           Text(
             text = "${tr(lang, "Poskytovatel", "Provider")}: ${weatherProvider.labelFor(lang)}",
             style = MaterialTheme.typography.labelLarge,
-            color = DashTextPrimary,
+            color = palette.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -871,14 +944,14 @@ private fun AladinSettingsTab(
                   text = provider.labelFor(lang),
                   style = MaterialTheme.typography.bodyMedium,
                   fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                  color = if (selected) palette.accentBright else DashTextPrimary,
+                  color = if (selected) palette.accentBright else palette.textPrimary,
                 )
               },
               leadingIcon = {
                 Icon(
                   imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Public,
                   contentDescription = null,
-                  tint = if (selected) palette.accentBright else DashTextSecondary,
+                  tint = if (selected) palette.accentBright else palette.textSecondary,
                   modifier = Modifier.size(18.dp),
                 )
               },
@@ -901,12 +974,12 @@ private fun AladinSettingsTab(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
-        Text(tr(lang, "Místo předpovědi", "Forecast location"), style = MaterialTheme.typography.titleMedium, color = DashTextPrimary)
+        Text(tr(lang, "Místo předpovědi", "Forecast location"), style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
         Spacer(Modifier.weight(1f))
         Text(
           text = "${tr(lang, "Aktuální", "Current")}: ${currentLocation.name}",
           style = MaterialTheme.typography.labelMedium,
-          color = LiveEmerald,
+          color = palette.statusSuccess,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -920,6 +993,120 @@ private fun AladinSettingsTab(
               contentDescription = tr(lang, "Uložit aktuální město", "Save current city"),
               tint = palette.accentBright,
               modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+      }
+
+      Spacer(Modifier.height(6.dp))
+
+      // Automatic device location toggle + manual detect action
+      Column(
+        modifier =
+          Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(palette.surface)
+            .border(1.dp, if (useDeviceLocation) palette.accentBright else palette.surfaceBorder, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+              text = tr(lang, "Předpověď dle polohy zařízení", "Forecast by device location"),
+              style = MaterialTheme.typography.labelLarge,
+              color = palette.textPrimary,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text =
+                tr(
+                  lang,
+                  "Automaticky zjistí polohu podle sítě/GPS při spuštění a obnoví předpověď",
+                  "Automatically resolves coarse device location and updates forecast",
+                ),
+              style = MaterialTheme.typography.labelSmall,
+              color = palette.textSecondary,
+            )
+          }
+          Switch(
+            checked = useDeviceLocation,
+            onCheckedChange = { checked ->
+              onUserActivity()
+              if (checked && !DeviceLocationResolver.hasLocationPermission(context)) {
+                pendingLocationPermissionAction = "toggle"
+                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+              } else {
+                onToggleUseDeviceLocation(checked)
+              }
+            },
+            modifier = Modifier.testTag("use_device_location_switch"),
+            colors =
+              SwitchDefaults.colors(
+                checkedThumbColor = palette.onAccent,
+                checkedTrackColor = palette.accent,
+              ),
+          )
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = {
+              onUserActivity()
+              if (!DeviceLocationResolver.hasLocationPermission(context)) {
+                pendingLocationPermissionAction = "detect"
+                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+              } else {
+                onDetectDeviceLocation()
+              }
+            },
+            enabled = !isResolvingDeviceLocation,
+            border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentBright.copy(alpha = 0.65f)),
+            modifier = Modifier.height(48.dp).testTag("detect_device_location_button"),
+          ) {
+            if (isResolvingDeviceLocation) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                color = palette.accentBright,
+                strokeWidth = 2.dp,
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(
+                tr(lang, "Zjišťuji polohu...", "Detecting location..."),
+                color = palette.textPrimary,
+                style = MaterialTheme.typography.labelMedium,
+              )
+            } else {
+              Icon(
+                Icons.Rounded.MyLocation,
+                contentDescription = null,
+                tint = palette.accentBright,
+                modifier = Modifier.size(17.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(
+                tr(lang, "Zjistit polohu", "Detect location"),
+                color = palette.textPrimary,
+                style = MaterialTheme.typography.labelMedium,
+              )
+            }
+          }
+          if (!deviceLocationError.isNullOrBlank()) {
+            Text(
+              text = deviceLocationError,
+              style = MaterialTheme.typography.labelSmall,
+              color = palette.statusDanger,
+              modifier = Modifier.weight(1f),
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
@@ -956,11 +1143,15 @@ private fun AladinSettingsTab(
         )
         Button(
           onClick = { submitSearch() },
-          colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = palette.accent,
+              contentColor = palette.onAccent,
+            ),
           modifier = Modifier.height(52.dp).testTag("location_search_button"),
         ) {
           if (isSearching) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.onAccent, strokeWidth = 2.dp)
           } else {
             Icon(Icons.Rounded.Search, contentDescription = tr(lang, "Hledat", "Search"))
             Spacer(Modifier.width(4.dp))
@@ -976,7 +1167,7 @@ private fun AladinSettingsTab(
         Text(
           text = "${tr(lang, "Uložená města", "Saved cities")} (${savedLocations.size})",
           style = MaterialTheme.typography.labelSmall,
-          color = DashTextSecondary,
+          color = palette.textSecondary,
           fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(4.dp))
@@ -1007,7 +1198,7 @@ private fun AladinSettingsTab(
               Text(
                 text = saved.name,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (isSelected) Color.White else DashTextPrimary,
+                color = if (isSelected) palette.onAccent else palette.textPrimary,
                 maxLines = 1,
               )
               IconButton(
@@ -1017,7 +1208,7 @@ private fun AladinSettingsTab(
                 Icon(
                   imageVector = Icons.Rounded.Close,
                   contentDescription = tr(lang, "Odebrat město ${saved.name}", "Remove city ${saved.name}"),
-                  tint = if (isSelected) Color.White else OfflineRed,
+                  tint = if (isSelected) palette.onAccent else palette.statusDanger,
                   modifier = Modifier.size(15.dp),
                 )
               }
@@ -1052,9 +1243,9 @@ private fun AladinSettingsTab(
             colors =
               FilterChipDefaults.filterChipColors(
                 selectedContainerColor = palette.accent,
-                selectedLabelColor = Color.White,
+                selectedLabelColor = palette.onAccent,
                 containerColor = palette.surface,
-                labelColor = DashTextSecondary,
+                labelColor = palette.textSecondary,
               ),
           )
         }
@@ -1065,7 +1256,7 @@ private fun AladinSettingsTab(
         Text(
           text = searchError,
           style = MaterialTheme.typography.bodyMedium,
-          color = OfflineRed,
+          color = palette.statusDanger,
           modifier = Modifier.padding(vertical = 4.dp),
         )
       }
@@ -1087,8 +1278,8 @@ private fun AladinSettingsTab(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-          Text(loc.name, style = MaterialTheme.typography.bodyLarge, color = DashTextPrimary, fontWeight = FontWeight.SemiBold)
-          Text(loc.region, style = MaterialTheme.typography.bodyMedium, color = DashTextSecondary)
+          Text(loc.name, style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+          Text(loc.region, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
         }
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -1105,20 +1296,20 @@ private fun AladinSettingsTab(
               imageVector = if (isSaved) Icons.Rounded.Check else Icons.Rounded.BookmarkAdd,
               contentDescription =
                 if (isSaved) tr(lang, "Uloženo", "Saved") else tr(lang, "Uložit město", "Save city"),
-              tint = if (isSaved) LiveEmerald else palette.accentBright,
+              tint = if (isSaved) palette.statusSuccess else palette.accentBright,
               modifier = Modifier.size(15.dp),
             )
             Spacer(Modifier.width(4.dp))
             Text(
               text = if (isSaved) tr(lang, "Uloženo", "Saved") else tr(lang, "Uložit", "Save"),
               style = MaterialTheme.typography.labelSmall,
-              color = if (isSaved) LiveEmerald else palette.accentBright,
+              color = if (isSaved) palette.statusSuccess else palette.accentBright,
             )
           }
           Text(
             text = if (isCurrent) tr(lang, "Vybráno", "Selected") else tr(lang, "Vybrat", "Select"),
             style = MaterialTheme.typography.labelMedium,
-            color = if (isCurrent) LiveEmerald else palette.accentBright,
+            color = if (isCurrent) palette.statusSuccess else palette.accentBright,
           )
         }
       }
@@ -1201,7 +1392,7 @@ private fun AladinSettingsTab(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text(tr(lang, "Zobrazované hodnoty", "Displayed metrics"), style = MaterialTheme.typography.titleMedium, color = DashTextPrimary)
+        Text(tr(lang, "Zobrazované hodnoty", "Displayed metrics"), style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
 
         MetricToggleRow(
           label = tr(lang, "Teplota (°C)", "Temperature (°C)"),
@@ -1288,8 +1479,8 @@ private fun MetricToggleRow(
     ) {
       Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(accentColor))
       Column {
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = DashTextPrimary, fontWeight = FontWeight.Medium)
-        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary, fontWeight = FontWeight.Medium)
+        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
       }
     }
     Switch(
@@ -1298,7 +1489,7 @@ private fun MetricToggleRow(
       modifier = Modifier.testTag(testTag),
       colors =
         SwitchDefaults.colors(
-          checkedThumbColor = Color.White,
+          checkedThumbColor = palette.onAccent,
           checkedTrackColor = palette.accent,
         ),
     )
@@ -1344,7 +1535,7 @@ private fun CameraSettingsTab(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text(tr(lang, "Vyhledávání kamer v síti", "Network Camera Discovery"), style = MaterialTheme.typography.titleMedium, color = DashTextPrimary)
+        Text(tr(lang, "Vyhledávání kamer v síti", "Network Camera Discovery"), style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
         Text(
           text =
             tr(
@@ -1353,16 +1544,20 @@ private fun CameraSettingsTab(
               "Browse discovered LAN cameras and NVR channels (Hikvision, Tapo, ONVIF, EseeCloud, XMEye, Dahua, Reolink, RTSP/RTMP/HTTP).",
             ),
           style = MaterialTheme.typography.bodySmall,
-          color = DashTextSecondary,
+          color = palette.textSecondary,
         )
 
       Button(
         onClick = onOpenDiscoveryDialog,
-        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = palette.accent,
+            contentColor = palette.onAccent,
+          ),
         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_camera_discovery_button"),
       ) {
         if (isScanning) {
-          CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+          CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.onAccent, strokeWidth = 2.dp)
         } else {
           Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(20.dp))
         }
@@ -1375,7 +1570,7 @@ private fun CameraSettingsTab(
               else -> tr(lang, "Vyhledat kamery v síti", "Discover LAN cameras")
             },
           style = MaterialTheme.typography.titleMedium,
-          color = Color.White,
+          color = palette.onAccent,
         )
         Spacer(Modifier.width(6.dp))
         Icon(Icons.Rounded.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1391,20 +1586,20 @@ private fun CameraSettingsTab(
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
           modifier = Modifier.weight(1f).widthIn(min = 140.dp).height(52.dp).testTag("open_go2rtc_button"),
         ) {
-          Icon(Icons.Rounded.SettingsEthernet, contentDescription = null, tint = LiveEmerald, modifier = Modifier.size(18.dp))
+          Icon(Icons.Rounded.SettingsEthernet, contentDescription = null, tint = palette.statusSuccess, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
           Column(modifier = Modifier.weight(1f)) {
             Text(
               text = "go2rtc",
               style = MaterialTheme.typography.labelLarge,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
             Text(
               text = "SmartLife / LSC / Termux",
               style = MaterialTheme.typography.labelSmall,
-              color = DashTextSecondary,
+              color = palette.textSecondary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -1422,7 +1617,7 @@ private fun CameraSettingsTab(
           Icon(
             imageVector = Icons.Rounded.VideoLibrary,
             contentDescription = null,
-            tint = OfflineRed,
+            tint = palette.statusDanger,
             modifier = Modifier.size(18.dp),
           )
           Spacer(Modifier.width(6.dp))
@@ -1430,7 +1625,7 @@ private fun CameraSettingsTab(
             Text(
               text = "${tr(lang, "Místo ukládání", "Recording Storage")} ($recordedSegmentsCount)",
               style = MaterialTheme.typography.labelLarge,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -1443,7 +1638,7 @@ private fun CameraSettingsTab(
                     RecordingRetentionPolicy.formatBytes(recordingStorageStats.usedByAppBytes)
                 },
               style = MaterialTheme.typography.labelSmall,
-              color = if (!recordingStorageSettings.isFolderConfigured) TempAmber else DashTextSecondary,
+              color = if (!recordingStorageSettings.isFolderConfigured) palette.statusWarning else palette.textSecondary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -1476,7 +1671,7 @@ private fun CameraSettingsTab(
             Text(
               text = tr(lang, "Délka náhledu", "Fullscreen Preview Duration"),
               style = MaterialTheme.typography.titleSmall,
-              color = DashTextPrimary,
+              color = palette.textPrimary,
               fontWeight = FontWeight.Bold,
             )
           }
@@ -1497,7 +1692,7 @@ private fun CameraSettingsTab(
               "Fullscreen duration after tap (∞ = until manually closed).",
             ),
           style = MaterialTheme.typography.labelSmall,
-          color = DashTextSecondary,
+          color = palette.textSecondary,
         )
         val durationSliderIndex =
           FullscreenPreviewDurationMath.sliderIndexForSeconds(cameraFullscreenDurationSec)
@@ -1522,10 +1717,10 @@ private fun CameraSettingsTab(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Text("10 s", style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
-          Text("1 min", style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
-          Text("5 min", style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
-          Text("10 min", style = MaterialTheme.typography.labelSmall, color = DashTextSecondary)
+          Text("10 s", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+          Text("1 min", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+          Text("5 min", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+          Text("10 min", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
           Text("∞", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.accentBright)
         }
       }
@@ -1568,7 +1763,7 @@ private fun CameraSettingsTab(
               tr(lang, "Uspořádání kamer (1–${visibleSlots.size})", "Camera slots (1–${visibleSlots.size})")
             },
           style = MaterialTheme.typography.titleMedium,
-          color = DashTextPrimary,
+          color = palette.textPrimary,
         )
         Spacer(Modifier.height(6.dp))
 
@@ -1595,7 +1790,7 @@ private fun CameraSettingsTab(
               Text(
                 text = "${slot.slotIndex + 1}",
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
+                color = if (slot.isConfigured) palette.onAccent else palette.textPrimary,
                 fontWeight = FontWeight.Bold,
               )
             }
@@ -1609,7 +1804,7 @@ private fun CameraSettingsTab(
                 Text(
                   text = slot.name,
                   style = MaterialTheme.typography.bodyLarge,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                   fontWeight = FontWeight.SemiBold,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
@@ -1625,7 +1820,7 @@ private fun CameraSettingsTab(
                   Text(
                     text = "$modeShort · ${slot.recordingQuality.id.uppercase()}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (recRuntime?.isRecording == true) OfflineRed else TempAmber,
+                    color = if (recRuntime?.isRecording == true) palette.statusDanger else palette.statusWarning,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                   )
@@ -1643,7 +1838,7 @@ private fun CameraSettingsTab(
                     slot.maskedUrlDisplay(lang)
                   },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (slot.isConfigured) LiveEmerald else DashTextMuted,
+                color = if (slot.isConfigured) palette.statusSuccess else palette.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -1656,7 +1851,7 @@ private fun CameraSettingsTab(
               Icon(
                 Icons.Rounded.ArrowUpward,
                 contentDescription = tr(lang, "Posunout doleva / nahoru", "Move up / left"),
-                tint = if (slot.slotIndex > 0) DashTextPrimary else DashTextMuted,
+                tint = if (slot.slotIndex > 0) palette.textPrimary else palette.textMuted,
               )
             }
             IconButton(
@@ -1666,7 +1861,7 @@ private fun CameraSettingsTab(
               Icon(
                 Icons.Rounded.ArrowDownward,
                 contentDescription = tr(lang, "Posunout doprava / dolů", "Move down / right"),
-                tint = if (slot.slotIndex < visibleSlots.size - 1) DashTextPrimary else DashTextMuted,
+                tint = if (slot.slotIndex < visibleSlots.size - 1) palette.textPrimary else palette.textMuted,
               )
             }
             IconButton(
@@ -1677,7 +1872,7 @@ private fun CameraSettingsTab(
             }
             if (slot.isConfigured) {
               IconButton(onClick = { onClearSlot(slot.slotIndex) }) {
-                Icon(Icons.Rounded.Delete, contentDescription = tr(lang, "Vymazat kameru", "Clear camera"), tint = OfflineRed)
+                Icon(Icons.Rounded.Delete, contentDescription = tr(lang, "Vymazat kameru", "Clear camera"), tint = palette.statusDanger)
               }
             }
           }
@@ -1751,11 +1946,16 @@ private fun defaultPortForScheme(scheme: String): String =
 private fun CameraEditDialog(
   slot: CameraSlot,
   onUserActivity: () -> Unit,
+  onPauseInactivityTimer: (String, Boolean) -> Unit = { _, _ -> },
   onDismiss: () -> Unit,
   onSave: (CameraSlot) -> Unit,
 ) {
   val lang = LocalAppLanguage.current
   val palette = LocalDashPalette.current
+  DisposableEffect(slot.slotIndex) {
+    onPauseInactivityTimer("camera_edit_dialog_${slot.slotIndex}", true)
+    onDispose { onPauseInactivityTimer("camera_edit_dialog_${slot.slotIndex}", false) }
+  }
 
   val initialScheme = CameraSlot.extractScheme(slot.streamUrl, "rtsp")
   val initiallyHttp = initialScheme == "http" || initialScheme == "https"
@@ -1902,8 +2102,8 @@ private fun CameraEditDialog(
             }
           },
       shape = RoundedCornerShape(16.dp),
-      color = DashSurface,
-      border = androidx.compose.foundation.BorderStroke(1.dp, DashSurfaceBorder),
+      color = palette.surface,
+      border = androidx.compose.foundation.BorderStroke(1.dp, palette.surfaceBorder),
     ) {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isNarrow = maxWidth < 620.dp
@@ -1926,7 +2126,7 @@ private fun CameraEditDialog(
                 Text(
                   tr(lang, "Upravit kameru ${slot.slotIndex + 1}", "Edit camera ${slot.slotIndex + 1}"),
                   style = MaterialTheme.typography.titleMedium,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                 )
                 Text(
                   when (connectionMode) {
@@ -1956,13 +2156,13 @@ private fun CameraEditDialog(
                       )
                   },
                   style = MaterialTheme.typography.labelSmall,
-                  color = DashTextSecondary,
+                  color = palette.textSecondary,
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
               }
               IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = DashTextSecondary)
+                Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = palette.textSecondary)
               }
             }
 
@@ -1998,7 +2198,7 @@ private fun CameraEditDialog(
                 colors =
                   FilterChipDefaults.filterChipColors(
                     selectedContainerColor = palette.accent,
-                    selectedLabelColor = Color.White,
+                    selectedLabelColor = palette.onAccent,
                   ),
                 modifier = Modifier.height(48.dp).testTag("camera_mode_rtsp"),
               )
@@ -2029,7 +2229,7 @@ private fun CameraEditDialog(
                 colors =
                   FilterChipDefaults.filterChipColors(
                     selectedContainerColor = palette.accent,
-                    selectedLabelColor = Color.White,
+                    selectedLabelColor = palette.onAccent,
                   ),
                 modifier = Modifier.height(48.dp).testTag("camera_mode_tapo"),
               )
@@ -2069,7 +2269,7 @@ private fun CameraEditDialog(
                 colors =
                   FilterChipDefaults.filterChipColors(
                     selectedContainerColor = palette.accent,
-                    selectedLabelColor = Color.White,
+                    selectedLabelColor = palette.onAccent,
                   ),
                 modifier = Modifier.height(48.dp).testTag("camera_mode_ip"),
               )
@@ -2105,7 +2305,7 @@ private fun CameraEditDialog(
                 colors =
                   FilterChipDefaults.filterChipColors(
                     selectedContainerColor = palette.accent,
-                    selectedLabelColor = Color.White,
+                    selectedLabelColor = palette.onAccent,
                   ),
                 modifier = Modifier.height(48.dp).testTag("camera_mode_extended"),
               )
@@ -2129,23 +2329,23 @@ private fun CameraEditDialog(
                     Icon(
                       imageVector = Icons.Rounded.FiberManualRecord,
                       contentDescription = null,
-                      tint = if (recordingEnabled) OfflineRed else DashTextMuted,
+                      tint = if (recordingEnabled) palette.statusDanger else palette.textMuted,
                       modifier = Modifier.size(14.dp),
                     )
                   },
                 colors =
                   FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = OfflineRed.copy(alpha = 0.24f),
-                    selectedLabelColor = DashTextPrimary,
-                    containerColor = DashSurfaceElevated,
-                    labelColor = DashTextSecondary,
+                    selectedContainerColor = palette.statusDanger.copy(alpha = 0.24f),
+                    selectedLabelColor = palette.textPrimary,
+                    containerColor = palette.surfaceElevated,
+                    labelColor = palette.textSecondary,
                   ),
                 border =
                   FilterChipDefaults.filterChipBorder(
                     enabled = true,
                     selected = recordingEnabled,
-                    selectedBorderColor = OfflineRed,
-                    borderColor = DashSurfaceBorder,
+                    selectedBorderColor = palette.statusDanger,
+                    borderColor = palette.surfaceBorder,
                   ),
                 modifier = Modifier.height(48.dp).testTag("camera_recording_submenu_button"),
               )
@@ -2211,7 +2411,7 @@ private fun CameraEditDialog(
                       colors =
                         FilterChipDefaults.filterChipColors(
                           selectedContainerColor = palette.accent,
-                          selectedLabelColor = Color.White,
+                          selectedLabelColor = palette.onAccent,
                         ),
                     )
                   }
@@ -2414,8 +2614,8 @@ private fun CameraEditDialog(
               modifier =
                 modifier
                   .clip(RoundedCornerShape(10.dp))
-                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .background(palette.surfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
                   .padding(10.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -2442,11 +2642,11 @@ private fun CameraEditDialog(
                     Text(
                       tr(lang, "Výchozí RTSP (port 80, admin, bez hesla)", "Default RTSP (port 80, admin, no pass)"),
                       style = MaterialTheme.typography.labelSmall,
-                      color = MenuBlueBright,
+                      color = palette.accentBright,
                     )
                   }
 
-                  Text(tr(lang, "Kanál NVR (K1–K8)", "NVR Channel (K1–K8)"), style = MaterialTheme.typography.labelMedium, color = DashTextPrimary)
+                  Text(tr(lang, "Kanál NVR (K1–K8)", "NVR Channel (K1–K8)"), style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
                   FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2517,7 +2717,7 @@ private fun CameraEditDialog(
                   Text(
                     tr(lang, "Výrobci a šablony (Hikvision, Dahua, EseeCloud, Uniview, VIGI, LSC…)", "Brands & presets (Hikvision, Dahua, EseeCloud, Uniview, VIGI, LSC…)"),
                     style = MaterialTheme.typography.labelMedium,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                   )
                   FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -2580,15 +2780,15 @@ private fun CameraEditDialog(
                   Text(
                     text = "TP-Link Tapo (RTSP :554 · ONVIF :2020)",
                     style = MaterialTheme.typography.labelMedium,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                   )
                   Box(
                     modifier =
                       Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(DashSurface)
-                        .border(1.dp, DashSurfaceBorder, RoundedCornerShape(8.dp))
+                        .background(palette.surface)
+                        .border(1.dp, palette.surfaceBorder, RoundedCornerShape(8.dp))
                         .padding(10.dp)
                   ) {
                     Text(
@@ -2599,7 +2799,7 @@ private fun CameraEditDialog(
                           "In the Tapo app go to Device Settings → Advanced Settings → Camera Account and create a username & password. Enter that Camera Account here (not your TP-Link cloud login).",
                         ),
                       style = MaterialTheme.typography.labelSmall,
-                      color = DashTextSecondary,
+                      color = palette.textSecondary,
                     )
                   }
                   FlowRow(
@@ -2628,7 +2828,7 @@ private fun CameraEditDialog(
                         colors =
                           FilterChipDefaults.filterChipColors(
                             selectedContainerColor = palette.accent,
-                            selectedLabelColor = Color.White,
+                            selectedLabelColor = palette.onAccent,
                           ),
                         modifier = Modifier.height(48.dp),
                       )
@@ -2640,7 +2840,7 @@ private fun CameraEditDialog(
                   Text(
                     tr(lang, "Šablony HTTP / HTTPS / MJPEG / HLS / DASH", "HTTP / HTTPS / MJPEG / HLS / DASH presets"),
                     style = MaterialTheme.typography.labelMedium,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                   )
                   Text(
                     tr(
@@ -2649,7 +2849,7 @@ private fun CameraEditDialog(
                       "Supports live MJPEG (/video, /mjpeg), HLS (.m3u8), MPEG-DASH (.mpd), HTTP-FLV (.flv), and snapshots (.jpg, /capture).",
                     ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = DashTextSecondary,
+                    color = palette.textSecondary,
                   )
 
                   FlowRow(
@@ -2686,7 +2886,7 @@ private fun CameraEditDialog(
                         colors =
                           FilterChipDefaults.filterChipColors(
                             selectedContainerColor = palette.accent,
-                            selectedLabelColor = Color.White,
+                            selectedLabelColor = palette.onAccent,
                           ),
                       )
                     }
@@ -2697,7 +2897,7 @@ private fun CameraEditDialog(
                   Text(
                     tr(lang, "Šablony RTSPS / RTMP / UDP / RTP / MMS", "RTSPS / RTMP / UDP / RTP / MMS presets"),
                     style = MaterialTheme.typography.labelMedium,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                   )
                   Text(
                     tr(
@@ -2706,7 +2906,7 @@ private fun CameraEditDialog(
                       "For UniFi Protect (RTSPS :7441), Reolink RTMP (:1935), MPEG-TS multicast (UDP/RTP), and MMS cameras.",
                     ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = DashTextSecondary,
+                    color = palette.textSecondary,
                   )
                   FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -2739,7 +2939,7 @@ private fun CameraEditDialog(
                         colors =
                           FilterChipDefaults.filterChipColors(
                             selectedContainerColor = palette.accent,
-                            selectedLabelColor = Color.White,
+                            selectedLabelColor = palette.onAccent,
                           ),
                       )
                     }
@@ -2767,7 +2967,7 @@ private fun CameraEditDialog(
             }
           }
 
-          HorizontalDivider(color = DashSurfaceBorder)
+          HorizontalDivider(color = palette.surfaceBorder)
 
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2775,7 +2975,7 @@ private fun CameraEditDialog(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
-              Text(tr(lang, "Zrušit", "Cancel"), color = DashTextSecondary)
+              Text(tr(lang, "Zrušit", "Cancel"), color = palette.textSecondary)
             }
             Spacer(Modifier.width(8.dp))
             Button(
@@ -2834,7 +3034,11 @@ private fun CameraEditDialog(
                   )
                 )
               },
-              colors = ButtonDefaults.buttonColors(containerColor = MenuBlue),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = palette.accent,
+                  contentColor = palette.onAccent,
+                ),
               modifier = Modifier.height(48.dp).testTag("camera_save_button"),
             ) {
               Text(tr(lang, "Uložit kameru", "Save camera"))
@@ -2866,6 +3070,7 @@ private fun CameraEditDialog(
           motionDurationMinutes = durMin
           showRecordingSubmenu = false
         },
+        onPauseInactivityTimer = onPauseInactivityTimer,
         onDismiss = {
           onUserActivity()
           showRecordingSubmenu = false
@@ -2880,11 +3085,16 @@ private fun CameraEditDialog(
 private fun NvrSetupDialog(
   initialIp: String,
   onUserActivity: () -> Unit,
+  onPauseInactivityTimer: (String, Boolean) -> Unit = { _, _ -> },
   onDismiss: () -> Unit,
   onConnect: (String, NvrProtocolPreset, Int, String, String, List<Int>, (Boolean, String) -> Unit) -> Unit,
 ) {
   val lang = LocalAppLanguage.current
   val palette = LocalDashPalette.current
+  DisposableEffect(Unit) {
+    onPauseInactivityTimer("nvr_setup_dialog", true)
+    onDispose { onPauseInactivityTimer("nvr_setup_dialog", false) }
+  }
   var selectedPreset by remember { mutableStateOf(NvrProtocolPreset.ESEECLOUD_JOOAN) }
   var ipAddress by remember { mutableStateOf(initialIp) }
   var rtspPortText by remember { mutableStateOf("554") }
@@ -2929,8 +3139,8 @@ private fun NvrSetupDialog(
             }
           },
       shape = RoundedCornerShape(16.dp),
-      color = DashSurface,
-      border = androidx.compose.foundation.BorderStroke(1.dp, DashSurfaceBorder),
+      color = palette.surface,
+      border = androidx.compose.foundation.BorderStroke(1.dp, palette.surfaceBorder),
     ) {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isNarrow = maxWidth < 620.dp
@@ -2948,7 +3158,7 @@ private fun NvrSetupDialog(
               Text(
                 tr(lang, "Přidat NVR (Hikvision, Dahua, EseeCloud a všechny ostatní)", "Add NVR (Hikvision, Dahua, EseeCloud & all others)"),
                 style = MaterialTheme.typography.titleMedium,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
               )
               Text(
                 tr(
@@ -2957,13 +3167,13 @@ private fun NvrSetupDialog(
                   "Hikvision / Dahua / EseeCloud / XMEye / Reolink / Uniview / VIGI / Tapo / ONVIF / Synology / LSC",
                 ),
                 style = MaterialTheme.typography.labelSmall,
-                color = DashTextSecondary,
+                color = palette.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
             }
             IconButton(onClick = { if (!isConnecting) onDismiss() }, modifier = Modifier.size(48.dp)) {
-              Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = DashTextSecondary)
+              Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = palette.textSecondary)
             }
           }
 
@@ -3032,7 +3242,7 @@ private fun NvrSetupDialog(
                   "Tip: Default RTSP port for Hikvision / Dahua / EseeCloud / XMEye / Reolink / Uniview / VIGI is 554; UniFi Protect uses 7441 and LSC/Tuya bridge uses 8554.",
                 ),
                 style = MaterialTheme.typography.labelSmall,
-                color = DashTextMuted,
+                color = palette.textMuted,
               )
             }
           }
@@ -3043,12 +3253,12 @@ private fun NvrSetupDialog(
               modifier =
                 modifier
                   .clip(RoundedCornerShape(10.dp))
-                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .background(palette.surfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
                   .padding(10.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Text(tr(lang, "Protokol / výrobce NVR", "NVR protocol / brand"), style = MaterialTheme.typography.labelMedium, color = DashTextPrimary)
+              Text(tr(lang, "Protokol / výrobce NVR", "NVR protocol / brand"), style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
               FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3066,13 +3276,13 @@ private fun NvrSetupDialog(
                     colors =
                       FilterChipDefaults.filterChipColors(
                         selectedContainerColor = palette.accent,
-                        selectedLabelColor = Color.White,
+                        selectedLabelColor = palette.onAccent,
                       ),
                   )
                 }
               }
 
-              Text(tr(lang, "Rychlá sada kanálů", "Quick channel batch"), style = MaterialTheme.typography.labelMedium, color = DashTextPrimary)
+              Text(tr(lang, "Rychlá sada kanálů", "Quick channel batch"), style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
               FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -3098,7 +3308,7 @@ private fun NvrSetupDialog(
               Text(
                 tr(lang, "Nebo vyberte konkrétní kanály (1–4):", "Or select specific channels (1–4):"),
                 style = MaterialTheme.typography.labelMedium,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
               )
               FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -3118,7 +3328,7 @@ private fun NvrSetupDialog(
                     colors =
                       FilterChipDefaults.filterChipColors(
                         selectedContainerColor = palette.accent,
-                        selectedLabelColor = Color.White,
+                        selectedLabelColor = palette.onAccent,
                       ),
                     modifier = Modifier.testTag("nvr_channel_${ch}"),
                   )
@@ -3140,7 +3350,7 @@ private fun NvrSetupDialog(
                 Text(
                   text = feedbackMsg.orEmpty(),
                   style = MaterialTheme.typography.bodyMedium,
-                  color = if (feedbackSuccess) LiveEmerald else OfflineRed,
+                  color = if (feedbackSuccess) palette.statusSuccess else palette.statusDanger,
                 )
               }
             }
@@ -3164,7 +3374,7 @@ private fun NvrSetupDialog(
             }
           }
 
-          HorizontalDivider(color = DashSurfaceBorder)
+          HorizontalDivider(color = palette.surfaceBorder)
 
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -3172,7 +3382,7 @@ private fun NvrSetupDialog(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             TextButton(onClick = onDismiss, enabled = !isConnecting, modifier = Modifier.height(48.dp)) {
-              Text(tr(lang, "Zrušit", "Cancel"), color = DashTextSecondary)
+              Text(tr(lang, "Zrušit", "Cancel"), color = palette.textSecondary)
             }
             Spacer(Modifier.width(8.dp))
             Button(
@@ -3196,11 +3406,15 @@ private fun NvrSetupDialog(
                 }
               },
               enabled = !isConnecting && ipAddress.isNotBlank() && selectedChannels.isNotEmpty(),
-              colors = ButtonDefaults.buttonColors(containerColor = MenuBlue),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = palette.accent,
+                  contentColor = palette.onAccent,
+                ),
               modifier = Modifier.height(48.dp).testTag("nvr_connect_button"),
             ) {
               if (isConnecting) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = palette.onAccent, strokeWidth = 2.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(tr(lang, "Připojuji...", "Connecting..."))
               } else {
@@ -3225,6 +3439,7 @@ private fun NvrSetupDialog(
 private fun Go2RtcBridgeDialog(
   initialNvrIp: String,
   onUserActivity: () -> Unit,
+  onPauseInactivityTimer: (String, Boolean) -> Unit = { _, _ -> },
   onDismiss: () -> Unit,
   onImportStreams: (String, Int, Int, (Boolean, String) -> Unit) -> Unit,
   onRegisterEseeCloud: (String, Int, Int, String, Int, String, String, List<Int>, Int, (Boolean, String) -> Unit) -> Unit,
@@ -3233,6 +3448,10 @@ private fun Go2RtcBridgeDialog(
   val lang = LocalAppLanguage.current
   val palette = LocalDashPalette.current
   val context = LocalContext.current
+  DisposableEffect(Unit) {
+    onPauseInactivityTimer("go2rtc_bridge_dialog", true)
+    onDispose { onPauseInactivityTimer("go2rtc_bridge_dialog", false) }
+  }
   var goHost by remember { mutableStateOf("127.0.0.1") }
   var apiPortText by remember { mutableStateOf("1984") }
   var rtspPortText by remember { mutableStateOf("8554") }
@@ -3352,8 +3571,8 @@ private fun Go2RtcBridgeDialog(
             }
           },
       shape = RoundedCornerShape(16.dp),
-      color = DashSurface,
-      border = androidx.compose.foundation.BorderStroke(1.dp, DashSurfaceBorder),
+      color = palette.surface,
+      border = androidx.compose.foundation.BorderStroke(1.dp, palette.surfaceBorder),
     ) {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isNarrow = maxWidth < 620.dp
@@ -3372,7 +3591,7 @@ private fun Go2RtcBridgeDialog(
               Text(
                 tr(lang, "go2rtc most (Telefon / Termux / Home Assistant)", "go2rtc bridge (Phone / Termux / Home Assistant)"),
                 style = MaterialTheme.typography.titleMedium,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
               )
               Text(
                 if (sourceType == Go2RtcBridgeSourceType.ESEECLOUD) {
@@ -3389,13 +3608,13 @@ private fun Go2RtcBridgeDialog(
                   )
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = DashTextSecondary,
+                color = palette.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
             }
             IconButton(onClick = { if (!isWorking) onDismiss() }, modifier = Modifier.size(48.dp)) {
-              Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = DashTextSecondary)
+              Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Zavřít", "Close"), tint = palette.textSecondary)
             }
           }
 
@@ -3405,15 +3624,15 @@ private fun Go2RtcBridgeDialog(
               modifier =
                 modifier
                   .clip(RoundedCornerShape(10.dp))
-                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .background(palette.surfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
                   .padding(10.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Text(
                 tr(lang, "1. Adresa běžícího go2rtc", "1. Running go2rtc address"),
                 style = MaterialTheme.typography.labelMedium,
-                color = DashTextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.SemiBold,
               )
               Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3467,7 +3686,7 @@ private fun Go2RtcBridgeDialog(
                 enabled = !isWorking,
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("go2rtc_import_button"),
               ) {
-                Text(tr(lang, "Načíst běžící streamy z go2rtc", "Import running streams from go2rtc"), color = LiveEmerald, style = MaterialTheme.typography.labelMedium)
+                Text(tr(lang, "Načíst běžící streamy z go2rtc", "Import running streams from go2rtc"), color = palette.statusSuccess, style = MaterialTheme.typography.labelMedium)
               }
 
               Text(
@@ -3477,7 +3696,7 @@ private fun Go2RtcBridgeDialog(
                   tr(lang, "Spuštění v Termuxu (Tuya / SmartLife / LSC):", "Run in Termux (Tuya / SmartLife / LSC):")
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = DashTextSecondary,
+                color = palette.textSecondary,
               )
 
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3530,8 +3749,8 @@ private fun Go2RtcBridgeDialog(
               modifier =
                 modifier
                   .clip(RoundedCornerShape(10.dp))
-                  .background(DashSurfaceElevated.copy(alpha = 0.6f))
-                  .border(1.dp, DashSurfaceBorder, RoundedCornerShape(10.dp))
+                  .background(palette.surfaceElevated.copy(alpha = 0.6f))
+                  .border(1.dp, palette.surfaceBorder, RoundedCornerShape(10.dp))
                   .padding(10.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -3551,7 +3770,7 @@ private fun Go2RtcBridgeDialog(
                   colors =
                     FilterChipDefaults.filterChipColors(
                       selectedContainerColor = palette.accent,
-                      selectedLabelColor = Color.White,
+                      selectedLabelColor = palette.onAccent,
                     ),
                   modifier = Modifier.height(48.dp).testTag("go2rtc_mode_eseecloud"),
                 )
@@ -3566,7 +3785,7 @@ private fun Go2RtcBridgeDialog(
                   colors =
                     FilterChipDefaults.filterChipColors(
                       selectedContainerColor = palette.accent,
-                      selectedLabelColor = Color.White,
+                      selectedLabelColor = palette.onAccent,
                     ),
                   modifier = Modifier.height(48.dp).testTag("go2rtc_mode_tuya"),
                 )
@@ -3576,7 +3795,7 @@ private fun Go2RtcBridgeDialog(
                 Text(
                   tr(lang, "2. Parametry NVR EseeCloud (bubble://)", "2. EseeCloud NVR settings (bubble://)"),
                   style = MaterialTheme.typography.labelMedium,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                   fontWeight = FontWeight.SemiBold,
                 )
 
@@ -3679,7 +3898,7 @@ private fun Go2RtcBridgeDialog(
                       colors =
                         FilterChipDefaults.filterChipColors(
                           selectedContainerColor = palette.accent,
-                          selectedLabelColor = Color.White,
+                          selectedLabelColor = palette.onAccent,
                         ),
                     )
                   }
@@ -3688,7 +3907,7 @@ private fun Go2RtcBridgeDialog(
                 Text(
                   tr(lang, "2. Parametry kamery Tuya / SmartLife / LSC", "2. Tuya / SmartLife / LSC camera settings"),
                   style = MaterialTheme.typography.labelMedium,
-                  color = DashTextPrimary,
+                  color = palette.textPrimary,
                   fontWeight = FontWeight.SemiBold,
                 )
 
@@ -3711,7 +3930,7 @@ private fun Go2RtcBridgeDialog(
                       colors =
                         FilterChipDefaults.filterChipColors(
                           selectedContainerColor = palette.accent,
-                          selectedLabelColor = Color.White,
+                          selectedLabelColor = palette.onAccent,
                         ),
                     )
                   }
@@ -3760,7 +3979,7 @@ private fun Go2RtcBridgeDialog(
                     colors =
                       FilterChipDefaults.filterChipColors(
                         selectedContainerColor = palette.accent,
-                        selectedLabelColor = Color.White,
+                        selectedLabelColor = palette.onAccent,
                       ),
                   )
                   FilterChip(
@@ -3778,7 +3997,7 @@ private fun Go2RtcBridgeDialog(
                     colors =
                       FilterChipDefaults.filterChipColors(
                         selectedContainerColor = palette.accent,
-                        selectedLabelColor = Color.White,
+                        selectedLabelColor = palette.onAccent,
                       ),
                   )
                 }
@@ -3856,7 +4075,7 @@ private fun Go2RtcBridgeDialog(
                         "Find Device ID in SmartLife or LSC Smart Connect → Camera Settings → Device Info. UID, Client ID & Secret from iot.tuya.com.",
                       ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = DashTextMuted,
+                    color = palette.textMuted,
                   )
                 } else {
                   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3892,7 +4111,7 @@ private fun Go2RtcBridgeDialog(
                         "Note: Direct email login in go2rtc requires a Tuya Smart account (for SmartLife and LSC use Tuya Cloud API).",
                       ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = DashTextMuted,
+                    color = palette.textMuted,
                   )
                 }
               }
@@ -3917,7 +4136,7 @@ private fun Go2RtcBridgeDialog(
             }
           }
 
-          HorizontalDivider(color = DashSurfaceBorder)
+          HorizontalDivider(color = palette.surfaceBorder)
 
           // Footer Bar (adapts nicely on narrow portrait phones)
           FlowRow(
@@ -3936,9 +4155,9 @@ private fun Go2RtcBridgeDialog(
               style = MaterialTheme.typography.bodySmall,
               color =
                 when {
-                  feedbackMsg == null -> DashTextMuted
-                  feedbackSuccess -> LiveEmerald
-                  else -> OfflineRed
+                  feedbackMsg == null -> palette.textMuted
+                  feedbackSuccess -> palette.statusSuccess
+                  else -> palette.statusDanger
                 },
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
@@ -3949,7 +4168,7 @@ private fun Go2RtcBridgeDialog(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               TextButton(onClick = onDismiss, enabled = !isWorking, modifier = Modifier.height(48.dp)) {
-                Text(tr(lang, "Zavřít", "Close"), color = DashTextSecondary)
+                Text(tr(lang, "Zavřít", "Close"), color = palette.textSecondary)
               }
               Button(
                 onClick = {
@@ -3998,11 +4217,15 @@ private fun Go2RtcBridgeDialog(
                   }
                 },
                 enabled = isPushEnabled,
-                colors = ButtonDefaults.buttonColors(containerColor = MenuBlue),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = palette.accent,
+                    contentColor = palette.onAccent,
+                  ),
                 modifier = Modifier.height(48.dp).testTag("go2rtc_register_button"),
               ) {
                 if (isWorking) {
-                  CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                  CircularProgressIndicator(modifier = Modifier.size(16.dp), color = palette.onAccent, strokeWidth = 2.dp)
                   Spacer(Modifier.width(6.dp))
                   Text(tr(lang, "Odesílám...", "Sending..."))
                 } else {
@@ -4023,10 +4246,10 @@ private fun textFieldColors(): androidx.compose.material3.TextFieldColors {
   return OutlinedTextFieldDefaults.colors(
     focusedBorderColor = palette.accentBright,
     unfocusedBorderColor = palette.surfaceBorder,
-    focusedTextColor = DashTextPrimary,
-    unfocusedTextColor = DashTextPrimary,
+    focusedTextColor = palette.textPrimary,
+    unfocusedTextColor = palette.textPrimary,
     focusedLabelColor = palette.accentBright,
-    unfocusedLabelColor = DashTextSecondary,
+    unfocusedLabelColor = palette.textSecondary,
     cursorColor = palette.accentBright,
   )
 }

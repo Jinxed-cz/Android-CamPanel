@@ -72,13 +72,8 @@ import com.example.model.CameraRecordingRuntimeStatus
 import com.example.model.CameraSlot
 import com.example.model.CameraStreamRetryPolicy
 import com.example.model.RecordingMode
-import com.example.ui.theme.DashTextMuted
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalDashPalette
-import com.example.ui.theme.OfflineRed
 import com.example.ui.theme.tr
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -162,15 +157,21 @@ fun CameraTile(
       EmptyCameraPlaceholder(slot = slot, isFullscreen = isFullscreen)
     }
 
-    // Subtle top gradient scrim + camera badge + recording indicator
-    Row(
-      modifier =
+    // Subtle top gradient scrim (on configured dark video) + camera badge + recording indicator
+    val topBarModifier =
+      if (slot.isConfigured) {
         Modifier.fillMaxWidth()
           .background(
             Brush.verticalGradient(
               colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
             )
           )
+      } else {
+        Modifier.fillMaxWidth()
+      }
+    Row(
+      modifier =
+        topBarModifier
           .padding(horizontal = 8.dp, vertical = 6.dp)
           .align(Alignment.TopCenter),
       verticalAlignment = Alignment.CenterVertically,
@@ -186,12 +187,17 @@ fun CameraTile(
           modifier =
             Modifier.size(7.dp)
               .clip(CircleShape)
-              .background(if (slot.isConfigured) LiveEmerald else DashTextMuted)
+              .background(if (slot.isConfigured) Color(0xFF10B981) else palette.textMuted)
         )
         Text(
           text = "K${slot.slotIndex + 1}",
           style = MaterialTheme.typography.labelSmall,
-          color = palette.accentBright,
+          color =
+            if (slot.isConfigured) {
+              if (palette.isLight) Color(0xFFFCD34D) else palette.accentBright
+            } else {
+              palette.accentBright
+            },
           fontWeight = FontWeight.Bold,
         )
         val displaySlotName =
@@ -203,7 +209,7 @@ fun CameraTile(
         Text(
           text = displaySlotName,
           style = MaterialTheme.typography.bodyMedium,
-          color = DashTextPrimary,
+          color = if (slot.isConfigured) Color.White else palette.textPrimary,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -216,9 +222,9 @@ fun CameraTile(
         val isArmed = recordingStatus?.isMotionArmed == true || isMotionMode
         val badgeColor =
           when {
-            isRec -> OfflineRed
+            isRec -> Color(0xFFEF4444)
             isArmed -> Color(0xFFF59E0B)
-            else -> DashTextMuted
+            else -> Color(0xFF94A3B8)
           }
         val badgeText =
           when {
@@ -415,21 +421,21 @@ private fun RtspExoPlayerFeed(
       if (rtspUrl.startsWith("http://", ignoreCase = true) ||
         rtspUrl.startsWith("https://", ignoreCase = true)
       ) {
-        if (username.isNotBlank()) {
-          val authHeader = okhttp3.Credentials.basic(username, password)
-          val httpFactory =
-            DefaultHttpDataSource.Factory()
-              .setDefaultRequestProperties(mapOf("Authorization" to authHeader))
-              .setConnectTimeoutMs(5000)
-              .setReadTimeoutMs(5000)
-              .setAllowCrossProtocolRedirects(true)
-          val mediaSource =
-            DefaultMediaSourceFactory(httpFactory)
-              .createMediaSource(MediaItem.fromUri(Uri.parse(rtspUrl)))
-          exoPlayer.setMediaSource(mediaSource)
-        } else {
-          exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(rtspUrl)))
-        }
+        val httpFactory =
+          DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(6000)
+            .setReadTimeoutMs(6000)
+            .setAllowCrossProtocolRedirects(true)
+            .apply {
+              if (username.isNotBlank()) {
+                val authHeader = okhttp3.Credentials.basic(username, password)
+                setDefaultRequestProperties(mapOf("Authorization" to authHeader))
+              }
+            }
+        val mediaSource =
+          DefaultMediaSourceFactory(httpFactory)
+            .createMediaSource(MediaItem.fromUri(Uri.parse(rtspUrl)))
+        exoPlayer.setMediaSource(mediaSource)
       } else {
         val mediaSource =
           RtspMediaSource.Factory()
@@ -492,14 +498,14 @@ private fun RtspExoPlayerFeed(
         Icon(
           imageVector = Icons.Rounded.VideocamOff,
           contentDescription = "Kamera offline",
-          tint = OfflineRed,
+          tint = Color(0xFFEF4444),
           modifier = Modifier.size(22.dp),
         )
         Spacer(Modifier.height(4.dp))
         Text(
           text = errorMsg.orEmpty(),
           style = MaterialTheme.typography.labelSmall,
-          color = DashTextSecondary,
+          color = Color(0xFFCBD5E1),
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
@@ -796,14 +802,14 @@ private fun LibVlcVideoFeed(
         Icon(
           imageVector = Icons.Rounded.VideocamOff,
           contentDescription = "Kamera offline",
-          tint = OfflineRed,
+          tint = Color(0xFFEF4444),
           modifier = Modifier.size(22.dp),
         )
         Spacer(Modifier.height(4.dp))
         Text(
           text = errorMsg.orEmpty(),
           style = MaterialTheme.typography.labelSmall,
-          color = DashTextSecondary,
+          color = Color(0xFFCBD5E1),
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
@@ -874,14 +880,14 @@ private fun HttpSnapshotFeed(
         Icon(
           imageVector = Icons.Rounded.VideocamOff,
           contentDescription = tr(lang, "Kamera nedostupná", "Camera unavailable"),
-          tint = OfflineRed,
+          tint = Color(0xFFEF4444),
           modifier = Modifier.size(22.dp),
         )
         Spacer(Modifier.height(4.dp))
         Text(
           text = tr(lang, "HTTP kamera nedostupná", "HTTP camera unavailable"),
           style = MaterialTheme.typography.labelSmall,
-          color = DashTextSecondary,
+          color = Color(0xFFCBD5E1),
         )
       }
     }
@@ -922,7 +928,7 @@ private fun EmptyCameraPlaceholder(slot: CameraSlot, isFullscreen: Boolean) {
             "Kamera ${slot.slotIndex + 1} nenastavena",
             "Camera ${slot.slotIndex + 1} not configured",
           ),
-        tint = DashTextMuted,
+        tint = palette.textMuted,
         modifier = Modifier.size(if (isFullscreen) 44.dp else 26.dp),
       )
       Spacer(Modifier.height(4.dp))
@@ -936,7 +942,7 @@ private fun EmptyCameraPlaceholder(slot: CameraSlot, isFullscreen: Boolean) {
         style =
           if (isFullscreen) MaterialTheme.typography.titleMedium
           else MaterialTheme.typography.labelSmall,
-        color = DashTextSecondary,
+        color = palette.textSecondary,
       )
       if (isFullscreen) {
         Spacer(Modifier.height(4.dp))
@@ -948,7 +954,7 @@ private fun EmptyCameraPlaceholder(slot: CameraSlot, isFullscreen: Boolean) {
               "Add camera in Menu → Cameras",
             ),
           style = MaterialTheme.typography.bodyMedium,
-          color = DashTextMuted,
+          color = palette.textMuted,
           fontSize = 12.sp,
         )
       }

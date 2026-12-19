@@ -76,4 +76,35 @@ class ExampleRobolectricTest {
     assertEquals(45, discharging.levelPercent)
     org.junit.Assert.assertFalse(discharging.isCharging)
   }
+
+  @Test
+  fun `lsc camera cloud rtsp digest auth and signed urls behave safely`() {
+    val signedCloudHls = "https://stream-eu.tuyaeu.com/live/cam123/index.m3u8?authkey=secretToken99"
+    assertTrue(com.example.model.CameraSlot.isHttpVideoOrMjpegUrl(signedCloudHls))
+    val cloudSlot =
+      com.example.model.CameraSlot(
+        slotIndex = 0,
+        name = "LSC Zahrada",
+        streamUrl = signedCloudHls,
+        username = "admin",
+        password = "wrongLanPassword",
+      )
+    assertEquals(signedCloudHls, cloudSlot.effectivePlaybackUrl())
+
+    val digestHeader =
+      com.example.data.NetworkCameraDiscoveryManager.buildRtspAuthorizationHeader(
+        wwwAuth = """Digest realm="LSC_Cam", nonce="1234abcd", qop="auth"""",
+        method = "DESCRIBE",
+        uri = "rtsp://192.168.50.22:554/h264_stream",
+        username = "admin",
+        password = "",
+        cnonceOverride = "deadbeef01020304",
+      )
+    assertTrue(digestHeader != null)
+    assertTrue(digestHeader!!.startsWith("Digest "))
+    assertTrue(digestHeader.contains("qop=auth"))
+    assertTrue(digestHeader.contains("nc=00000001"))
+    assertTrue(digestHeader.contains("cnonce=\"deadbeef01020304\""))
+  }
 }
+

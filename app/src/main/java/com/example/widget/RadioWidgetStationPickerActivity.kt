@@ -49,8 +49,7 @@ import com.example.model.ActiveRadioStation
 import com.example.model.AppLanguage
 import com.example.model.RadioStation
 import com.example.ui.theme.CamPanelTheme
-import com.example.ui.theme.DashTextPrimary
-import com.example.ui.theme.DashTextSecondary
+import com.example.ui.theme.LocalDashPalette
 import com.example.ui.theme.TempAmber
 import com.example.ui.theme.tr
 import kotlinx.coroutines.launch
@@ -87,6 +86,7 @@ class RadioWidgetStationPickerActivity : ComponentActivity() {
           favorites.map { ActiveRadioStation.fromFavorite(it) }
 
       CamPanelTheme(appearance = appearance, language = language) {
+        val palette = LocalDashPalette.current
         Box(
           modifier =
             Modifier.fillMaxSize()
@@ -99,9 +99,9 @@ class RadioWidgetStationPickerActivity : ComponentActivity() {
               Modifier.widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .clickable(enabled = false) {}
-                .border(1.dp, Color(0xFF243454), RoundedCornerShape(16.dp)),
+                .border(1.dp, palette.surfaceBorder, RoundedCornerShape(16.dp)),
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF0F172A),
+            color = palette.surface,
           ) {
             Column(modifier = Modifier.padding(14.dp)) {
               Row(
@@ -116,13 +116,13 @@ class RadioWidgetStationPickerActivity : ComponentActivity() {
                   Icon(
                     imageVector = Icons.Rounded.Radio,
                     contentDescription = null,
-                    tint = Color(0xFF38BDF8),
+                    tint = palette.accent,
                     modifier = Modifier.size(20.dp),
                   )
                   Text(
                     text = tr(language, "Výběr online rádia", "Select Online Radio"),
                     style = MaterialTheme.typography.titleMedium,
-                    color = DashTextPrimary,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold,
                   )
                 }
@@ -133,7 +133,7 @@ class RadioWidgetStationPickerActivity : ComponentActivity() {
                   Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = tr(language, "Zavřít", "Close"),
-                    tint = DashTextSecondary,
+                    tint = palette.textSecondary,
                   )
                 }
               }
@@ -152,10 +152,10 @@ class RadioWidgetStationPickerActivity : ComponentActivity() {
                       Modifier.fillMaxWidth()
                         .height(52.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSelected) accent.copy(alpha = 0.22f) else Color(0xFF16213A))
+                        .background(if (isSelected) accent.copy(alpha = 0.22f) else palette.surfaceElevated)
                         .border(
                           1.dp,
-                          if (isSelected) accent else Color(0xFF243454),
+                          if (isSelected) accent else palette.surfaceBorder,
                           RoundedCornerShape(10.dp),
                         )
                         .clickable {
@@ -201,14 +201,14 @@ class RadioWidgetStationPickerActivity : ComponentActivity() {
                             Icon(
                               imageVector = Icons.Rounded.Star,
                               contentDescription = tr(language, "Oblíbené", "Favorite"),
-                              tint = TempAmber,
+                              tint = if (palette.isLight) palette.statusWarning else TempAmber,
                               modifier = Modifier.size(13.dp),
                             )
                           }
                           Text(
                             text = station.displayName,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = DashTextPrimary,
+                            color = palette.textPrimary,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -218,7 +218,7 @@ class RadioWidgetStationPickerActivity : ComponentActivity() {
                           Text(
                             text = station.subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = DashTextSecondary,
+                            color = palette.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                           )
@@ -243,7 +243,7 @@ class RadioWidgetStationPickerActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.End,
               ) {
                 TextButton(onClick = { finish() }) {
-                  Text(tr(language, "Zavřít", "Close"), color = DashTextSecondary)
+                  Text(tr(language, "Zavřít", "Close"), color = palette.textSecondary)
                 }
               }
             }

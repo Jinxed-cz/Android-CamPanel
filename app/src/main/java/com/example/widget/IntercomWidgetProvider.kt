@@ -16,6 +16,7 @@ import com.example.model.AppLanguage
 import com.example.model.IntercomDndMath
 import com.example.model.IntercomPeerLiveStatus
 import com.example.model.IntercomSettings
+import com.example.model.WidgetThemeMode
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,39 +52,58 @@ class IntercomWidgetProvider : AppWidgetProvider() {
       cachedPeerStatuses.putAll(peerStatuses)
 
       val appContext = context.applicationContext
-      val mgr = AppWidgetManager.getInstance(appContext) ?: return
-      val ids = mgr.getAppWidgetIds(ComponentName(appContext, IntercomWidgetProvider::class.java))
-      if (ids.isEmpty()) return
-
-      val views = buildRemoteViews(appContext, settings, cachedPeerStatuses, language)
-      ids.forEach { widgetId ->
-        mgr.updateAppWidget(widgetId, views)
-      }
-    }
-
-    fun requestSyncFromRepository(context: Context) {
-      val appContext = context.applicationContext
+      val snapshotStatuses = cachedPeerStatuses.toMap()
       syncScope.launch {
         val mgr = AppWidgetManager.getInstance(appContext) ?: return@launch
         val ids = mgr.getAppWidgetIds(ComponentName(appContext, IntercomWidgetProvider::class.java))
         if (ids.isEmpty()) return@launch
 
         val repo = SettingsRepository(appContext)
-        val settings = runCatching { repo.intercomSettingsFlow.first() }.getOrDefault(IntercomSettings())
-        val lang = runCatching { repo.appLanguageFlow.first() }.getOrDefault(AppLanguage.CS)
-        val views = buildRemoteViews(appContext, settings, cachedPeerStatuses, lang)
+        val appearance = runCatching { repo.appearanceSettingsFlow.first() }.getOrNull()
+        val effectiveThemeMode =
+          appearance?.widgetThemeMode?.resolveEffectiveMode(appearance.appColorSchemePreset)
+            ?: WidgetThemeMode.DARK
+
+        val views = buildRemoteViews(appContext, settings, snapshotStatuses, language, effectiveThemeMode)
         ids.forEach { widgetId ->
           mgr.updateAppWidget(widgetId, views)
         }
       }
     }
 
-    private fun buildRemoteViews(
+    fun requestSyncFromRepository(context: Context) {
+      val appContext = context.applicationContext
+      syncScope.launch {
+        syncWidgetsDirectFromRepository(appContext)
+      }
+    }
+
+    private suspend fun syncWidgetsDirectFromRepository(appContext: Context) {
+      val mgr = AppWidgetManager.getInstance(appContext) ?: return
+      val ids = mgr.getAppWidgetIds(ComponentName(appContext, IntercomWidgetProvider::class.java))
+      if (ids.isEmpty()) return
+
+      val repo = SettingsRepository(appContext)
+      val settings = runCatching { repo.intercomSettingsFlow.first() }.getOrDefault(IntercomSettings())
+      val lang = runCatching { repo.appLanguageFlow.first() }.getOrDefault(AppLanguage.CS)
+      val appearance = runCatching { repo.appearanceSettingsFlow.first() }.getOrNull()
+      val effectiveThemeMode =
+        appearance?.widgetThemeMode?.resolveEffectiveMode(appearance.appColorSchemePreset)
+          ?: WidgetThemeMode.DARK
+      val views = buildRemoteViews(appContext, settings, cachedPeerStatuses, lang, effectiveThemeMode)
+      ids.forEach { widgetId ->
+        runCatching { mgr.updateAppWidget(widgetId, views) }
+      }
+    }
+
+    internal fun buildRemoteViews(
       context: Context,
       settings: IntercomSettings,
       peerStatuses: Map<String, IntercomPeerLiveStatus>,
       language: AppLanguage,
+      themeMode: WidgetThemeMode,
     ): RemoteViews {
+      val palette = WidgetThemePalette.resolve(themeMode)
       val snapshot =
         IntercomWidgetHelper.buildUiSnapshot(
           settings = settings,
@@ -92,7 +112,32 @@ class IntercomWidgetProvider : AppWidgetProvider() {
         )
       val views = RemoteViews(context.packageName, R.layout.widget_intercom)
 
+      views.setInt(R.id.widget_ic_root, "setBackgroundResource", palette.cardBgRes)
+      views.setInt(R.id.widget_ic_empty_box, "setBackgroundResource", palette.innerCardBgRes)
+      views.setInt(R.id.widget_ic_refresh_btn, "setBackgroundResource", palette.btnElevatedRes)
+      views.setInt(R.id.widget_ic_auto_badge, "setBackgroundResource", palette.badgeAutoBgRes)
+      views.setImageViewBitmap(
+        R.id.widget_ic_header_icon,
+        WidgetBitmapHelper.renderTintedVectorBitmap(
+          context,
+          R.drawable.ic_widget_intercom,
+          palette.accentColorInt,
+          sizePx = 40,
+        ),
+      )
+      views.setImageViewBitmap(
+        R.id.widget_ic_refresh_icon,
+        WidgetBitmapHelper.renderTintedVectorBitmap(
+          context,
+          R.drawable.ic_widget_refresh,
+          palette.textPrimary,
+          sizePx = 36,
+        ),
+      )
+
       views.setTextViewText(R.id.widget_ic_title, snapshot.title)
+      views.setTextColor(R.id.widget_ic_title, palette.textPrimary)
+      views.setTextColor(R.id.widget_ic_auto_badge, palette.successColorInt)
       views.setViewVisibility(
         R.id.widget_ic_auto_badge,
         if (snapshot.autoAnswerBadgeVisible) View.VISIBLE else View.GONE,
@@ -148,6 +193,7 @@ class IntercomWidgetProvider : AppWidgetProvider() {
       if (snapshot.contacts.isEmpty()) {
         views.setViewVisibility(R.id.widget_ic_empty_box, View.VISIBLE)
         views.setTextViewText(R.id.widget_ic_empty_text, snapshot.emptyPlaceholderText)
+        views.setTextColor(R.id.widget_ic_empty_text, palette.textSecondary)
         rowIds.forEach { views.setViewVisibility(it.container, View.GONE) }
       } else {
         views.setViewVisibility(R.id.widget_ic_empty_box, View.GONE)
@@ -160,14 +206,18 @@ class IntercomWidgetProvider : AppWidgetProvider() {
             views.setInt(
               ids.container,
               "setBackgroundResource",
-              if (row.isAvailableForCall) R.drawable.widget_contact_active_bg else R.drawable.widget_inner_card_bg,
+              if (row.isAvailableForCall) palette.contactActiveBgRes else palette.innerCardBgRes,
             )
             views.setTextViewText(ids.name, row.contact.name)
-            views.setTextColor(ids.name, 0xFFF8FAFC.toInt())
-            views.setInt(
+            views.setTextColor(ids.name, palette.textPrimary)
+            views.setImageViewBitmap(
               ids.callIcon,
-              "setColorFilter",
-              if (row.isAvailableForCall) 0xFF10B981.toInt() else 0xFFEF4444.toInt(),
+              WidgetBitmapHelper.renderTintedVectorBitmap(
+                context,
+                R.drawable.ic_widget_call,
+                if (row.isAvailableForCall) palette.successColorInt else palette.dangerColorInt,
+                sizePx = 40,
+              ),
             )
 
             val callIntent =
@@ -187,21 +237,26 @@ class IntercomWidgetProvider : AppWidgetProvider() {
       views.setInt(
         R.id.widget_ic_dnd_btn,
         "setBackgroundResource",
-        if (snapshot.isDndActive) R.drawable.widget_btn_dnd_active else R.drawable.widget_btn_elevated,
+        if (snapshot.isDndActive) palette.btnDndActiveRes else palette.btnElevatedRes,
       )
-      views.setInt(
+      views.setImageViewBitmap(
         R.id.widget_ic_dnd_icon,
-        "setColorFilter",
-        if (snapshot.isDndActive) 0xFFEF4444.toInt() else 0xFF94A3B8.toInt(),
+        WidgetBitmapHelper.renderTintedVectorBitmap(
+          context,
+          R.drawable.ic_widget_dnd,
+          if (snapshot.isDndActive) palette.dangerColorInt else palette.textSecondary,
+          sizePx = 36,
+        ),
       )
       views.setTextViewText(R.id.widget_ic_dnd_label, snapshot.dndLabel)
       views.setTextColor(
         R.id.widget_ic_dnd_label,
-        if (snapshot.isDndActive) 0xFFFCA5A5.toInt() else 0xFFF8FAFC.toInt(),
+        if (snapshot.isDndActive) palette.dangerColorInt else palette.textPrimary,
       )
       if (snapshot.dndCountdownText != null) {
         views.setViewVisibility(R.id.widget_ic_dnd_countdown, View.VISIBLE)
         views.setTextViewText(R.id.widget_ic_dnd_countdown, snapshot.dndCountdownText)
+        views.setTextColor(R.id.widget_ic_dnd_countdown, palette.dangerColorInt)
       } else {
         views.setViewVisibility(R.id.widget_ic_dnd_countdown, View.GONE)
       }
@@ -215,17 +270,21 @@ class IntercomWidgetProvider : AppWidgetProvider() {
       views.setInt(
         R.id.widget_ic_silent_btn,
         "setBackgroundResource",
-        if (snapshot.isSilentMode) R.drawable.widget_btn_silent_active else R.drawable.widget_btn_elevated,
+        if (snapshot.isSilentMode) palette.btnSilentActiveRes else palette.btnElevatedRes,
       )
-      views.setInt(
+      views.setImageViewBitmap(
         R.id.widget_ic_silent_icon,
-        "setColorFilter",
-        if (snapshot.isSilentMode) 0xFFF59E0B.toInt() else 0xFF94A3B8.toInt(),
+        WidgetBitmapHelper.renderTintedVectorBitmap(
+          context,
+          R.drawable.ic_widget_silent,
+          if (snapshot.isSilentMode) palette.warningColorInt else palette.textSecondary,
+          sizePx = 36,
+        ),
       )
       views.setTextViewText(R.id.widget_ic_silent_label, snapshot.silentLabel)
       views.setTextColor(
         R.id.widget_ic_silent_label,
-        if (snapshot.isSilentMode) 0xFFF59E0B.toInt() else 0xFFF8FAFC.toInt(),
+        if (snapshot.isSilentMode) palette.warningColorInt else palette.textPrimary,
       )
       val silentIntent =
         Intent(context, IntercomWidgetProvider::class.java).apply { action = ACTION_TOGGLE_SILENT }
@@ -250,7 +309,28 @@ class IntercomWidgetProvider : AppWidgetProvider() {
     appWidgetIds: IntArray,
   ) {
     super.onUpdate(context, appWidgetManager, appWidgetIds)
-    requestSyncFromRepository(context)
+    runCatching {
+      val fallback =
+        buildRemoteViews(
+          context = context,
+          settings = IntercomSettings(),
+          peerStatuses = cachedPeerStatuses,
+          language = AppLanguage.CS,
+          themeMode = WidgetThemeMode.DARK,
+        )
+      appWidgetIds.forEach { widgetId ->
+        appWidgetManager.updateAppWidget(widgetId, fallback)
+      }
+    }
+    val pending = goAsync()
+    val appContext = context.applicationContext
+    syncScope.launch {
+      try {
+        syncWidgetsDirectFromRepository(appContext)
+      } finally {
+        pending.finish()
+      }
+    }
   }
 
   override fun onReceive(context: Context, intent: Intent) {
